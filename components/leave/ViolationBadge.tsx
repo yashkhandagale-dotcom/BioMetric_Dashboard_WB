@@ -1,21 +1,23 @@
-// D1-4: placeholder only. Real violation detection (notice-shortfall LWP
-// conversions, missing medical certificates, probation-period leave taken
-// early, negative/over-drawn balances) lands Day 4 behind
-// GET /api/leave/violations — see supabase schema comments and the
-// Sprint Tracker's D4-1..D4-4 tasks.
-//
-// This component is wired into EmployeeCard now, with `count` left
-// undefined, so Day 4 only has to pass a real count down from the fetched
-// violations — no card layout changes needed then.
-export default function ViolationBadge({ count }: { count?: number }) {
+// D1-4: Exception / Policy Violation Badge
+// Used across EmployeeCard, ApprovalCard, and CalendarDayDrawer to signal
+// exceptions (e.g. LWP policy conversions, missing certificates, overdrawn balances).
+
+export default function ViolationBadge({
+  count,
+  label,
+}: {
+  count?: number;
+  label?: string;
+}) {
   if (!count) return null;
 
   return (
     <span
-      title={`${count} open violation${count === 1 ? '' : 's'}`}
-      className="shrink-0 bg-red-900/30 border border-red-500/30 text-red-700 dark:text-red-300 text-[10px] font-medium rounded-full px-2 py-0.5"
+      title={label ? label : `${count} open exception${count === 1 ? '' : 's'}`}
+      className="shrink-0 inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-[10px] font-semibold rounded-full px-2 py-0.5"
     >
-      {count} violation{count === 1 ? '' : 's'}
+      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+      {label || `${count} ${count === 1 ? 'exception' : 'exceptions'}`}
     </span>
   );
 }

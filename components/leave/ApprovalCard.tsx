@@ -221,7 +221,7 @@ export default function ApprovalCard({
           </div>
         </div>
 
-        {request.isLwpOverride && <ViolationBadge count={1} />}
+        {request.isLwpOverride && <ViolationBadge count={1} label="LWP Policy" />}
       </div>
 
       {/* Metric Tiles Grid */}

@@ -164,7 +164,7 @@ export default function CalendarDayDrawer({
                           {entry.employeeCode} · {entry.department} · {entry.office}
                         </p>
                       </div>
-                      <ViolationBadge count={entry.isLwpOverride ? 1 : undefined} />
+                      <ViolationBadge count={entry.isLwpOverride ? 1 : undefined} label="LWP Policy" />
                     </div>
 
                     <div className="flex items-center gap-1.5 mt-2">

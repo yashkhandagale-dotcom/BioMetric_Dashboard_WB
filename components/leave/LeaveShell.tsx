@@ -85,7 +85,7 @@ function navGroups(role: LeaveRole, pendingApprovalsCount: number): NavGroup[] {
         { href: '/leave/admin/reports/year-end-settlement', label: 'Year-End Review', icon: Award },
         { href: '/leave/approvals', label: 'Approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
         { href: '/leave/admin/analytics', label: 'Analytics', icon: BarChart3 },
-        { href: '/leave/admin/violations', label: 'Violations', icon: ShieldAlert },
+        { href: '/leave/admin/violations', label: 'Policy Exceptions', icon: ShieldAlert },
         { href: '/leave/admin/organization', label: 'Organization', icon: Building2 },
         { href: '/leave/admin/config', label: 'Leave Configuration', icon: Settings },
         // "Create Login" nav item hidden per HR's request — the
