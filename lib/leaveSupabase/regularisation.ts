@@ -175,6 +175,14 @@ export async function createEmployeeRegularisationRequest(
 
   if (error || !data) return { id: null, error: error?.message ?? 'Could not save this regularisation request.' };
 
+  await notifyEmployeeRegularisationRequest(supabase, input);
+  return { id: data.id, error: null };
+}
+
+export async function notifyEmployeeRegularisationRequest(
+  supabase: SupabaseClient,
+  input: { employeeId: string; date: string; reason: string }
+): Promise<void> {
   const { data: employee } = await supabase
     .from('employees')
     .select('full_name, department, reporting_lead_id')
@@ -195,8 +203,6 @@ export async function createEmployeeRegularisationRequest(
       });
     }
   }
-
-  return { id: data.id, error: null };
 }
 
 export interface RegularisationDecisionResult {

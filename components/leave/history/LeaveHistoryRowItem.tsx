@@ -44,6 +44,7 @@ export default function LeaveHistoryRowItem({
   const showCancel =
     (showActions || allowHrCancel) &&
     (r.status === 'pending' || r.status === 'approved' || r.status === 'auto_lwp');
+  const appliedBalances = Object.entries(r.balanceAllocation ?? {}).filter(([, days]) => days > 0);
   const showReapply = showActions && r.status === 'rejected';
   const showCorrect = hrCorrection && (r.status === 'approved' || r.status === 'auto_lwp');
 
@@ -90,6 +91,11 @@ export default function LeaveHistoryRowItem({
       {/* Leave Type */}
       <td className="py-3 px-4 align-top">
         {leaveTypeBadge(r.leaveTypeCode, r.leaveTypeLabel)}
+        {appliedBalances.some(([code]) => code !== r.leaveTypeCode) && (
+          <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+            {appliedBalances.map(([code, days]) => `${days} ${code}`).join(' + ')}
+          </p>
+        )}
       </td>
 
       {/* Details & Attributes */}

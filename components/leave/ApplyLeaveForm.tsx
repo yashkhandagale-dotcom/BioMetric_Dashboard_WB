@@ -525,7 +525,7 @@ export default function ApplyLeaveForm({
                   Available {leaveTypeCode} Balance
                 </span>
                 <span className="text-xl font-black text-[var(--text-primary)] mt-1 block">
-                  {preview.currentBalance !== null ? `${preview.currentBalance} days` : 'Unlimited'}
+                  {preview.currentBalance !== null ? `${preview.currentBalance} days` : leaveTypeCode === 'LWP' ? 'No paid balance needed' : 'Balance unavailable'}
                 </span>
               </div>
             </div>

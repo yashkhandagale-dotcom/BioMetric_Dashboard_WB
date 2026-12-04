@@ -5,7 +5,7 @@ import { respondToAttendanceException } from '@/lib/leaveSupabase/attendanceEsca
 // Part C, §C.2 — the employee's own response to one of their unmarked
 // attendance exceptions, from /leave/me. Always requires a note.
 // Three choices:
-//   missed_punch — resolved immediately, no approval needed.
+//   missed_punch — resolves the first three per month, then requests regularisation.
 //   half_day     — creates a pending half-day leave_requests row
 //                   (requires leave_type_code), routed to their manager.
 //   regularise   — creates a pending leave_regularisations row, routed

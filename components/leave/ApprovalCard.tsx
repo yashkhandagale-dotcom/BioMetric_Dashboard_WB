@@ -22,6 +22,7 @@ export type PendingApprovalRequest = {
   isLwpOverride: boolean;
   lwpOverrideReason: string | null;
   currentBalance: number | null;
+  otherBalances: { code: string; label: string; remaining: number }[];
 };
 
 import { formatOrdinalDate, formatOrdinalDateRange } from '@/lib/dateFormat';
@@ -68,6 +69,10 @@ export default function ApprovalCard({
   const [overrideEndDate, setOverrideEndDate] = useState(request.endDate);
   const [overrideDays, setOverrideDays] = useState(request.totalDays);
   const [managerNote, setManagerNote] = useState('');
+  const [alternateLeaveType, setAlternateLeaveType] = useState('');
+  const paidDaysAvailable = Math.max(0, request.currentBalance ?? 0);
+  const shortfall = request.leaveTypeCode === 'LWP' ? 0 : Math.max(0, request.totalDays - paidDaysAvailable);
+  const alternate = request.otherBalances.find((balance) => balance.code === alternateLeaveType);
 
   async function handleRemind() {
     setLoading(true);
@@ -104,7 +109,11 @@ export default function ApprovalCard({
     try {
       const res = await fetch(
         `/api/leave/approvals/${request.id}/approve`,
-        { method: 'POST' }
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ alternateLeaveTypeCode: alternateLeaveType || undefined }),
+        }
       );
 
       const text = await res.text();
@@ -406,51 +415,76 @@ export default function ApprovalCard({
           </div>
         </div>
       ) : (
-        <div className="mt-auto flex items-center gap-1.5 pt-3.5 border-t border-[var(--border-subtle)]">
-          {canApprove && (
-            <>
-              <button
-                type="button"
-                onClick={() => setConfirmingApprove(true)}
-                disabled={loading}
-                className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold py-2.5 rounded-xl transition-all shadow-sm"
+        <div className="mt-auto space-y-3">
+          {canApprove && shortfall > 0 && (
+            <label className="block space-y-1.5 text-xs text-[var(--text-primary)]">
+              <span>Use {paidDaysAvailable} day(s) of {request.leaveTypeLabel} and cover {shortfall} day(s) from another balance.</span>
+              <select
+                value={alternateLeaveType}
+                onChange={(event) => setAlternateLeaveType(event.target.value)}
+                className="block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5"
               >
-                {loading ? 'Approving…' : 'Approve'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                disabled={loading}
-                className="inline-flex items-center gap-1 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 text-xs font-semibold px-2.5 py-2.5 rounded-xl transition-all"
-                title="Override leave type, dates, or days using manager discretion"
-              >
-                <Edit3 size={13} />
-                <span>Edit &amp; Approve</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setRejecting(true)}
-                disabled={loading}
-                className="border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-semibold px-3 py-2.5 rounded-xl transition-all"
-              >
-                Reject
-              </button>
-            </>
+                <option value="">Choose another leave balance</option>
+                {request.otherBalances.map((balance) => (
+                  <option key={balance.code} value={balance.code} disabled={balance.remaining <= 0}>
+                    {balance.label} ({Math.max(0, balance.remaining)} days available)
+                  </option>
+                ))}
+              </select>
+              {!request.otherBalances.some((balance) => balance.remaining > 0) && (
+                <span className="block text-amber-700 dark:text-amber-300">No other paid leave balance is available.</span>
+              )}
+              {alternate && alternate.remaining < shortfall && (
+                <span className="block text-amber-700 dark:text-amber-300">This balance is below the current shortfall. Approval rechecks the balances after attendance adjustments.</span>
+              )}
+            </label>
           )}
+          <div className="flex items-center gap-1.5 pt-3.5 border-t border-[var(--border-subtle)]">
+            {canApprove && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingApprove(true)}
+                  disabled={loading || (shortfall > 0 && !alternate)}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold py-2.5 rounded-xl transition-all shadow-sm"
+                >
+                  {loading ? 'Approving…' : 'Approve'}
+                </button>
 
-          {canRemind && (
-            <button
-              type="button"
-              onClick={handleRemind}
-              disabled={loading || reminderSent}
-              title="Notifies both the employee and the approver that this request is still pending"
-              className="border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-50 text-xs font-semibold px-3 py-2.5 rounded-xl transition-all ml-auto"
-            >
-              {reminderSent ? '✓ Reminded' : 'Remind'}
-            </button>
-          )}
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 text-xs font-semibold px-2.5 py-2.5 rounded-xl transition-all"
+                  title="Override leave type, dates, or days using manager discretion"
+                >
+                  <Edit3 size={13} />
+                  <span>Edit &amp; Approve</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRejecting(true)}
+                  disabled={loading}
+                  className="border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-semibold px-3 py-2.5 rounded-xl transition-all"
+                >
+                  Reject
+                </button>
+              </>
+            )}
+
+            {canRemind && (
+              <button
+                type="button"
+                onClick={handleRemind}
+                disabled={loading || reminderSent}
+                title="Notifies both the employee and the approver that this request is still pending"
+                className="border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-50 text-xs font-semibold px-3 py-2.5 rounded-xl transition-all ml-auto"
+              >
+                {reminderSent ? '✓ Reminded' : 'Remind'}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -458,7 +492,7 @@ export default function ApprovalCard({
       {confirmingApprove && (
         <ConfirmDialog
           title="Approve this leave request?"
-          message={`Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${formatDateRange(request.startDate, request.endDate)}?`}
+          message={alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${formatDateRange(request.startDate, request.endDate)}?`}
           confirmLabel="Yes, approve"
           cancelLabel="Cancel"
           onConfirm={handleApprove}

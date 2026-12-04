@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { ClipboardCheck, AlertCircle } from 'lucide-react';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
+import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
 import { getEmployeeBalanceBreakdown } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
 import { listRegularisationsForEmployees } from '@/lib/leaveSupabase/regularisation';
@@ -205,15 +206,18 @@ export default async function LeaveApprovalsHome() {
   // rather than per row, since a person can have more than one pending
   // request.
   const balanceByEmployee = new Map<string, Awaited<ReturnType<typeof getEmployeeBalanceBreakdown>>['rows']>();
-  await Promise.all(
-    Array.from(new Set(rows.map((r) => r.employee_id))).map(async (employeeId) => {
-      const { rows: breakdown } = await getEmployeeBalanceBreakdown(queryClient, employeeId);
-      balanceByEmployee.set(employeeId, breakdown);
-    })
-  );
+  const balanceLookups = new Map(rows.map((row) => {
+    const fy = getFYStartYear(new Date(`${row.start_date}T12:00:00`));
+    return [`${row.employee_id}:${fy}`, { employeeId: row.employee_id, fy }] as const;
+  }));
+  await Promise.all(Array.from(balanceLookups, async ([key, { employeeId, fy }]) => {
+    const { rows: breakdown } = await getEmployeeBalanceBreakdown(queryClient, employeeId, fy);
+    balanceByEmployee.set(key, breakdown);
+  }));
 
   const requests: PendingApprovalRequest[] = rows.map((r) => {
-    const balances = balanceByEmployee.get(r.employee_id) ?? [];
+    const fy = getFYStartYear(new Date(`${r.start_date}T12:00:00`));
+    const balances = balanceByEmployee.get(`${r.employee_id}:${fy}`) ?? [];
     const balanceForType = balances.find((b) => b.code === r.leave_types!.code);
     return {
       id: r.id,
@@ -230,7 +234,8 @@ export default async function LeaveApprovalsHome() {
       reason: r.reason,
       isLwpOverride: r.is_lwp_override,
       lwpOverrideReason: r.lwp_override_reason,
-      currentBalance: balanceForType?.remaining ?? null,
+      currentBalance: balanceForType?.remaining ?? (r.leave_types!.code === 'LWP' ? null : 0),
+      otherBalances: balances.filter((balance) => balance.code !== r.leave_types!.code && balance.code !== 'LWP'),
     };
   });
 

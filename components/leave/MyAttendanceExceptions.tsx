@@ -42,7 +42,7 @@ const CHOICES: { value: Choice; label: string; icon: typeof Clock }[] = [
 
 const PAGE_SIZE = 6;
 
-function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException; onSubmitted: () => void }) {
+function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException; onSubmitted: (outcome: 'resolved' | 'review' | 'submitted') => void }) {
   // If there are no punches at all (absent day), "Missed punch" is not an applicable option — only allow Regularisation or Half Day.
   const hasPunches = Boolean(exception.firstPunch || exception.lastPunch);
   const availableChoices = useMemo(() => {
@@ -87,7 +87,7 @@ function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException
         setError(body.error ?? 'Something went wrong — please try again.');
         return;
       }
-      onSubmitted();
+      onSubmitted(choice === 'missed_punch' ? (body.regularisationId ? 'review' : 'resolved') : 'submitted');
     } finally {
       setSubmitting(false);
     }
@@ -171,7 +171,7 @@ function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException
       <div className="flex items-center justify-between gap-3">
         <p className="text-[11px] text-[var(--text-muted)] leading-snug">
           {choice === 'missed_punch'
-            ? 'Resolves immediately — no approval needed.'
+            ? 'The first 3 missed punches per calendar month resolve immediately. Further requests go to your manager.'
             : 'Sent to manager & HR for approval. Stays visible in your Pending Requests list below.'}
         </p>
         <button
@@ -201,7 +201,7 @@ function ExceptionCard({
   row: UnmarkedException;
   open: boolean;
   onToggle: () => void;
-  onSubmitted: () => void;
+  onSubmitted: (outcome: 'resolved' | 'review' | 'submitted') => void;
 }) {
   const dateFormatted = formatOrdinalDate(row.date);
   const d = new Date(`${row.date}T00:00:00Z`);
@@ -386,6 +386,7 @@ export default function MyAttendanceExceptions() {
   const [rows, setRows] = useState<UnmarkedException[]>([]);
   const [submittedRequests, setSubmittedRequests] = useState<SubmittedAttendanceRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
@@ -442,6 +443,9 @@ export default function MyAttendanceExceptions() {
 
   return (
     <div className="space-y-4">
+      {submissionNotice && (
+        <p role="status" className="text-sm text-[var(--text-primary)]">{submissionNotice}</p>
+      )}
       {/* Tab Switcher */}
       <div className="flex items-center gap-2 border-b border-[var(--border)] pb-2">
         <button
@@ -515,10 +519,18 @@ export default function MyAttendanceExceptions() {
                 row={row}
                 open={openId === row.id}
                 onToggle={() => setOpenId(openId === row.id ? null : row.id)}
-                onSubmitted={() => {
+                onSubmitted={(outcome) => {
                   setOpenId(null);
+                  if (outcome === 'resolved') {
+                    setSubmissionNotice('Missed punch resolved.');
+                  } else if (outcome === 'review') {
+                    setSubmissionNotice('Monthly self-resolution limit reached. Your missed punch was sent to your manager for regularisation.');
+                    switchTab('submitted');
+                  } else {
+                    setSubmissionNotice(null);
+                    switchTab('submitted');
+                  }
                   load();
-                  setActiveTab('submitted');
                 }}
               />
             ))}

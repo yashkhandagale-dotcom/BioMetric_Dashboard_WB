@@ -63,7 +63,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     overrideIsHalfDay,
     overrideHalfDaySession,
     managerNote,
+    alternateLeaveTypeCode,
   } = body || {};
+
+  if (alternateLeaveTypeCode !== undefined && !['SL', 'CL', 'PL'].includes(alternateLeaveTypeCode)) {
+    return NextResponse.json({ error: 'Choose an eligible paid leave balance.' }, { status: 400 });
+  }
 
   // Discretionary manager override: allow updating leave type, dates, or total days prior to debit
   if (overrideLeaveTypeCode || overrideStartDate || overrideEndDate || overrideTotalDays !== undefined) {
@@ -98,7 +103,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         : `[Manager Override: ${managerNote}]`;
     }
 
-    await sessionClient.from('leave_requests').update(updatePayload).eq('id', id);
+    const { data, error } = await sessionClient.from('leave_requests').update(updatePayload)
+      .eq('id', id).eq('status', 'pending').select('id').maybeSingle();
+    if (error || !data) return NextResponse.json({ error: error?.message ?? 'Only pending requests can be edited.' }, { status: 400 });
   }
 
   const result = await applyLeavePolicyAndMutateBalance({
@@ -111,6 +118,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     existingRequestId: id,
     actingEmployeeId: actingEmployee.id,
     approvalComment: managerNote,
+    alternateLeaveTypeCode,
     approverRole: isHr && !isEffectiveApprover ? 'hr' : via === 'lead' ? 'lead' : 'manager',
   });
 

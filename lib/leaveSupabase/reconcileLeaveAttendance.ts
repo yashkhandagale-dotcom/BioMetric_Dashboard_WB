@@ -17,9 +17,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  */
 export async function reconcileLeaveRequestAgainstAttendance(
   service: SupabaseClient,
-  leaveRequestId: string
+  leaveRequestId: string,
+  hasBalanceAllocation = false
 ): Promise<{ ok: boolean; adjusted: boolean; previousTotal: number; totalDays: number; shortDates: string[]; error?: string }> {
-  const { data: result, error } = await service.rpc('fn_reconcile_leave_attendance_days', {
+  const reconcileFunction = hasBalanceAllocation
+    ? 'fn_reconcile_allocated_leave_attendance_days'
+    : 'fn_reconcile_leave_attendance_days';
+  const { data: result, error } = await service.rpc(reconcileFunction, {
     p_leave_request_id: leaveRequestId,
   });
 
@@ -44,7 +48,7 @@ export async function reconcileLeaveRequestsForAttendanceRange(
 ): Promise<{ checked: number; adjusted: number; errors: string[] }> {
   const { data: requests, error } = await service
     .from('leave_requests')
-    .select('id')
+    .select('id, balance_allocation')
     .in('status', ['approved', 'auto_lwp'])
     .eq('is_half_day', false)
     .lte('start_date', endDate)
@@ -55,7 +59,7 @@ export async function reconcileLeaveRequestsForAttendanceRange(
   let adjusted = 0;
   const errors: string[] = [];
   for (const request of requests ?? []) {
-    const outcome = await reconcileLeaveRequestAgainstAttendance(service, request.id);
+    const outcome = await reconcileLeaveRequestAgainstAttendance(service, request.id, request.balance_allocation !== null);
     if (!outcome.ok) errors.push(`${request.id}: ${outcome.error}`);
     else if (outcome.adjusted) adjusted += 1;
   }

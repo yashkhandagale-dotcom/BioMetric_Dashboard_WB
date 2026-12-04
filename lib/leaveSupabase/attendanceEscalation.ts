@@ -6,7 +6,7 @@ import {
   createSystemAutoLwpRequest,
   convertPendingRequestToAutoLwp,
 } from './applyLeavePolicyAndMutateBalance';
-import { createEmployeeRegularisationRequest } from './regularisation';
+import { createEmployeeRegularisationRequest, notifyEmployeeRegularisationRequest } from './regularisation';
 import type { TrackerLeaveTypeCode } from './leaveTypeMap';
 import { getAttendanceExceptionsAllPending } from '../attendanceExceptions';
 import { getLeavePolicyConfig } from './leaveConfig';
@@ -317,45 +317,21 @@ export async function respondToAttendanceException(
   }
 
   if (input.choice === 'missed_punch') {
-    if (!exception.first_punch && !exception.last_punch) {
-      return {
-        ok: false,
-        error: 'Missed punch is only available when punches were recorded. For full absence, please request regularisation or mark a half day.',
-      };
+    const { data: regularisationId, error } = await service.rpc('respond_to_missed_punch', {
+      p_employee_id: input.employeeId,
+      p_exception_id: input.exceptionId,
+      p_note: input.note.trim(),
+    });
+    if (error) return { ok: false, error: error.message };
+
+    if (regularisationId) {
+      await notifyEmployeeRegularisationRequest(service, {
+        employeeId: input.employeeId,
+        date: exception.exception_date,
+        reason: `Missed punch: ${input.note.trim()}`,
+      });
     }
-
-    const { data: mp, error: mpError } = await service
-      .from('missed_punch')
-      .upsert(
-        {
-          employee_id: exception.employee_id,
-          punch_date: exception.exception_date,
-          first_punch: exception.first_punch,
-          last_punch: exception.last_punch,
-          note: input.note,
-          recorded_by: exception.employee_id,
-        },
-        { onConflict: 'employee_id,punch_date' }
-      )
-      .select('id')
-      .single();
-    if (mpError) return { ok: false, error: mpError.message };
-
-    const { error: updateError } = await service
-      .from('attendance_exceptions')
-      .update({
-        employee_choice: 'missed_punch',
-        employee_note: input.note,
-        resolution: 'missed_punch',
-        missed_punch_id: mp.id,
-        resolved_by: exception.employee_id,
-        resolved_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', exception.id);
-    if (updateError) return { ok: false, error: updateError.message };
-
-    return { ok: true, leaveRequestId: null, regularisationId: null };
+    return { ok: true, regularisationId };
   }
 
   if (input.choice === 'half_day') {

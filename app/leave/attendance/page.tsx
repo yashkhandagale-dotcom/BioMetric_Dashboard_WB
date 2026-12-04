@@ -18,8 +18,8 @@ export default function LeaveAttendancePage() {
       <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/40">
         <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
         <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-          Unresolved exceptions auto-convert to Leave Without Pay after the
-          review window closes. Responding takes less than a minute per day.
+          You can self-resolve up to 3 missed punches per calendar month, based on the attendance date.
+          Any further missed punch in that month goes to your manager for regularisation.
         </p>
       </div>
 

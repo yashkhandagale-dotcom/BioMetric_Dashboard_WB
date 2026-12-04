@@ -22,6 +22,7 @@ type HistoryRow = {
   is_lwp_override: boolean;
   applied_on: string;
   correction_reason: string | null;
+  balance_allocation: Record<string, number> | null;
   employees: { id: string; full_name: string; employee_code: string; department: string; office: string } | null;
   leave_types: { code: string; display_name: string } | null;
   corrector: { full_name: string } | null;
@@ -56,7 +57,7 @@ export default async function LeaveMeHome() {
         .select(
           `
           id, start_date, end_date, is_half_day, half_day_session, total_days,
-          status, source, is_lwp_override, applied_on, correction_reason,
+          status, source, is_lwp_override, applied_on, correction_reason, balance_allocation,
           employees!leave_requests_employee_id_fkey ( id, full_name, employee_code, department, office ),
           leave_types ( code, display_name ),
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
@@ -91,6 +92,7 @@ export default async function LeaveMeHome() {
       recordedBy: r.source === 'hr_manual' ? 'HR (manual entry)' : 'Self-applied',
       correctedByName: (Array.isArray(r.corrector) ? r.corrector[0] : r.corrector)?.full_name ?? null,
       correctionReason: r.correction_reason,
+      balanceAllocation: r.balance_allocation,
     }));
 
   return (

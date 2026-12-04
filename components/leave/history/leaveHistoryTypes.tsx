@@ -20,6 +20,7 @@ export type LeaveHistoryRow = {
   recordedBy: string;
   correctedByName?: string | null;
   correctionReason?: string | null;
+  balanceAllocation?: Record<string, number> | null;
   consolidatedIds?: string[];
   isConsolidated?: boolean;
   constituentCount?: number;

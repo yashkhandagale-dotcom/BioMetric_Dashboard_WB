@@ -86,6 +86,7 @@ export interface ApplyLeavePolicyAndMutateBalanceParams {
   rejectionComment?: string;
   // manager_approval — optional note or discretion rationale when approving
   approvalComment?: string;
+  alternateLeaveTypeCode?: 'SL' | 'CL' | 'PL';
   // hr_correction only — required. Why HR is reversing an already-
   // approved/auto_lwp request after the fact (typically after its dates
   // have already passed, which is exactly why this isn't routed through
@@ -252,7 +253,7 @@ export interface PreviewLeavePolicyResult {
   notes: string[];
   // True if, as things stand right now, this request would be recorded
   // as LWP instead of the selected type (probation/notice-period, or
-  // balance shortfall) — same trigger as convertedToLwp on the real
+  // employment policy) — same trigger as convertedToLwp on the real
   // submit response, just computed ahead of time.
   wouldBeLwp: boolean;
   currentBalance: number | null;
@@ -367,15 +368,13 @@ export async function previewLeavePolicy(
     const fyStartYear = fyStartYearForDate(startDate);
     const { rows: balanceRows } = await getEmployeeBalancesByFY(service, fyStartYear, employeeId);
     const row = balanceRows?.[0];
-    if (row) {
-      currentBalance = row[leaveType.code as 'SL' | 'CL' | 'PL'] ?? null;
-      if (currentBalance !== null && currentBalance < totalDays) {
-        notes.push(
-          `You have ${currentBalance} day(s) of ${leaveType.code} remaining — this request needs ${totalDays}. ` +
-          `The shortfall (${(totalDays - currentBalance).toFixed(2)} day(s)) will be recorded as Leave Without Pay once approved.`
-        );
-        wouldBeLwp = true;
-      }
+    currentBalance = row?.[leaveType.code as 'SL' | 'CL' | 'PL'] ?? 0;
+    if (currentBalance < totalDays) {
+      const shortfall = totalDays - Math.max(0, currentBalance);
+      notes.push(
+        `You can submit this request. You have ${Math.max(0, currentBalance)} day(s) of ${leaveType.code} available. ` +
+        `Your manager or HR will need to cover the remaining ${shortfall} day(s) from another paid leave balance.`
+      );
     }
   }
 
@@ -644,7 +643,7 @@ async function createAndMaybeApprove(
 
 // ---------------------------------------------------------------------
 // manager_approval — moves an existing 'pending' row to 'approved' and
-// debits it (with the same LWP fallback as hr_manual). Not wired to any
+// debits the approved allocation. Not wired to any
 // route yet — first real caller will be the future manager-approval
 // endpoint; exercised here only structurally/by future callers, not by
 // this prompt's required verification (that's hr_manual only).
@@ -654,7 +653,8 @@ async function approveExistingRequest(
   existingRequestId: string | undefined,
   actingEmployeeId: string | null | undefined,
   approverRole: 'lead' | 'manager' | 'hr',
-  approvalComment?: string
+  approvalComment?: string,
+  alternateLeaveTypeCode?: 'SL' | 'CL' | 'PL'
 ): Promise<ApplyLeavePolicyAndMutateBalanceResult> {
   if (!existingRequestId) {
     return {
@@ -686,70 +686,34 @@ async function approveExistingRequest(
 
   const currentLeaveType: LeaveTypeRow = Array.isArray(existing.leave_types) ? existing.leave_types[0] : existing.leave_types;
 
-  const { error: updateError } = await service
-    .from('leave_requests')
-    .update({ status: 'approved', updated_at: new Date().toISOString() })
-    .eq('id', existingRequestId);
-  if (updateError) {
+  const { data: allocation, error: approvalError } = await service.rpc('fn_approve_leave_with_balance_allocation', {
+    p_request_id: existingRequestId,
+    p_alternate: alternateLeaveTypeCode ?? null,
+    p_approver_id: actingEmployeeId ?? null,
+    p_approver_role: approverRole,
+    p_comment: approvalComment ?? null,
+  });
+  if (approvalError) {
     return {
       requestId: existingRequestId,
-      violation: { type: 'update_failed', reason: updateError.message },
+      violation: { type: 'debit_failed', reason: approvalError.message },
       convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
     };
   }
 
-  // Reconcile before debiting so biometric evidence can prevent an unnecessary
-  // LWP conversion when the raw date range is larger than the actual leave
-  // consumed (for example 3 entered days becoming 2.5 after a short day).
-  const attendanceReconciliation = await reconcileLeaveRequestAgainstAttendance(service, existingRequestId);
-  const approvalPolicyNotes: string[] = [];
-  if (attendanceReconciliation.ok && attendanceReconciliation.adjusted) {
-    approvalPolicyNotes.push(`Biometric attendance adjusted this leave from ${attendanceReconciliation.previousTotal} to ${attendanceReconciliation.totalDays} day(s). Short-day date(s): ${attendanceReconciliation.shortDates.join(', ')}.`);
-  } else if (!attendanceReconciliation.ok) {
-    approvalPolicyNotes.push(`Attendance half-day reconciliation could not be completed: ${attendanceReconciliation.error}`);
-  }
-
-  const debitOutcome = await debitWithLwpFallback(service, existingRequestId, currentLeaveType);
-  if (debitOutcome.error) {
-    // An approval that can't be debited (and can't even fall back to
-    // LWP) shouldn't silently sit as "approved" with no corresponding
-    // balance movement — roll the status change back.
-    await service.from('leave_requests').update({ status: 'pending' }).eq('id', existingRequestId);
-    return {
-      requestId: existingRequestId,
-      violation: { type: 'debit_failed', reason: debitOutcome.error.message },
-      convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
-    };
-  }
-
-  const policyNotes: string[] = approvalPolicyNotes;
-  let convertedToLwp = false;
-  let finalLeaveType = currentLeaveType;
-  if (debitOutcome.convertedToLwp) {
-    convertedToLwp = true;
-    finalLeaveType = debitOutcome.finalLeaveType!;
-    policyNotes.push(debitOutcome.note!);
-  }
-
-  if (actingEmployeeId) {
-    await service.from('approval_steps').insert({
-      leave_request_id: existingRequestId,
-      approver_id: actingEmployeeId,
-      approver_role: approverRole,
-      sequence_order: 1,
-      status: 'approved',
-      comment: approvalComment ?? null,
-      acted_on: new Date().toISOString(),
-    });
-  }
+  const charges = Object.entries((allocation ?? {}) as Record<string, number>)
+    .filter(([, days]) => days > 0);
+  const policyNotes = charges.length > 1
+    ? ['Approved using ' + charges.map(([code, days]) => `${days} day(s) of ${code}`).join(' and ') + '.']
+    : [];
 
   await notifyLeaveEvent(service, {
     type: 'approved',
     requestId: existingRequestId,
     employeeId: existing.employee_id,
     source: 'manager_approval',
-    convertedToLwp,
-    leaveTypeCode: finalLeaveType.code as TrackerLeaveTypeCode,
+    convertedToLwp: false,
+    leaveTypeCode: currentLeaveType.code as TrackerLeaveTypeCode,
     isHalfDay: !!existing.is_half_day,
     startDate: existing.start_date,
     endDate: existing.end_date,
@@ -759,10 +723,10 @@ async function approveExistingRequest(
   const persisted = persistedRequest ?? existing;
   return {
     requestId: existingRequestId,
-    convertedToLwp,
+    convertedToLwp: false,
     policyNotes,
     totalDays: Number(persisted.total_days),
-    leaveRequest: { ...persisted, leave_type_id: finalLeaveType.id, status: 'approved' },
+    leaveRequest: { ...persisted, leave_type_id: currentLeaveType.id, status: 'approved' },
   };
 }
 
@@ -814,14 +778,14 @@ async function rejectExistingRequest(
     };
   }
 
-  const { error: updateError } = await service
+  const { data: rejected, error: updateError } = await service
     .from('leave_requests')
     .update({ status: 'rejected', updated_at: new Date().toISOString() })
-    .eq('id', existingRequestId);
-  if (updateError) {
+    .eq('id', existingRequestId).eq('status', 'pending').select('id').maybeSingle();
+  if (updateError || !rejected) {
     return {
       requestId: existingRequestId,
-      violation: { type: 'update_failed', reason: updateError.message },
+      violation: { type: 'update_failed', reason: updateError?.message ?? 'The leave status changed. Refresh and try again.' },
       convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
     };
   }
@@ -1132,7 +1096,15 @@ async function cancelExistingRequest(
   const wasDebited = existing.status === 'approved' || existing.status === 'auto_lwp';
   const leaveType = Array.isArray(existing.leave_types) ? existing.leave_types[0] : existing.leave_types;
 
-  if (wasDebited) {
+  if (existing.balance_allocation) {
+    const { error } = await service.rpc('fn_reverse_allocated_leave', {
+      p_request_id: existingRequestId, p_corrected_by: null, p_reason: null,
+    });
+    if (error) return {
+      requestId: existingRequestId, violation: { type: 'credit_back_failed', reason: error.message },
+      convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
+    };
+  } else if (wasDebited) {
     const fyStartYear = fyStartYearForDate(existing.start_date);
     const { data: balance, error: balError } = await service
       .from('leave_balances')
@@ -1173,14 +1145,13 @@ async function cancelExistingRequest(
     });
   }
 
-  const { error: updateError } = await service
-    .from('leave_requests')
-    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-    .eq('id', existingRequestId);
-  if (updateError) {
-    return {
+  if (!existing.balance_allocation) {
+    const { data, error } = await service.from('leave_requests')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('id', existingRequestId).eq('status', existing.status).select('id').maybeSingle();
+    if (error || !data) return {
       requestId: existingRequestId,
-      violation: { type: 'update_failed', reason: updateError.message },
+      violation: { type: 'update_failed', reason: error?.message ?? 'The leave status changed. Refresh and try again.' },
       convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
     };
   }
@@ -1278,63 +1249,73 @@ async function hrCorrectExistingRequest(
   }
 
   const leaveType = Array.isArray(existing.leave_types) ? existing.leave_types[0] : existing.leave_types;
-  const fyStartYear = fyStartYearForDate(existing.start_date);
-  const { data: balance, error: balError } = await service
-    .from('leave_balances')
-    .select('id, used')
-    .eq('employee_id', existing.employee_id)
-    .eq('leave_type_id', existing.leave_type_id)
-    .eq('fy_start_year', fyStartYear)
-    .single();
-  if (balError || !balance) {
-    return {
-      requestId: existingRequestId,
-      violation: {
-        type: 'balance_not_found',
-        reason: balError?.message ?? `No leave_balances row for employee ${existing.employee_id}, type ${leaveType?.code}, FY${fyStartYear} — cannot reverse the debit.`,
-      },
-      convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
-    };
-  }
-
-  const { error: creditError } = await service
-    .from('leave_balances')
-    .update({ used: balance.used - existing.total_days, updated_at: new Date().toISOString() })
-    .eq('id', balance.id);
-  if (creditError) {
-    return {
-      requestId: existingRequestId,
-      violation: { type: 'credit_back_failed', reason: creditError.message },
-      convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
-    };
-  }
-
-  await service.from('balance_transactions').insert({
-    leave_balance_id: balance.id,
-    delta: existing.total_days,
-    reason: 'leave_cancelled',
-    reference_id: existingRequestId,
-    created_by: actingEmployeeId,
-    note: `HR correction: credited back ${existing.total_days} day(s) — leave_requests ${existingRequestId} reversed (was ${existing.status}, ${existing.start_date} to ${existing.end_date}). Reason: ${correctionReason}`,
-  });
-
   const nowIso = new Date().toISOString();
-  const { error: updateError } = await service
-    .from('leave_requests')
-    .update({
-      status: 'cancelled',
-      corrected_by: actingEmployeeId,
-      correction_reason: correctionReason,
-      corrected_at: nowIso,
-      updated_at: nowIso,
-    })
-    .eq('id', existingRequestId);
-  if (updateError) {
-    return {
-      requestId: existingRequestId,
-      violation: { type: 'update_failed', reason: updateError.message },
+  if (existing.balance_allocation) {
+    const { error } = await service.rpc('fn_reverse_allocated_leave', {
+      p_request_id: existingRequestId, p_corrected_by: actingEmployeeId, p_reason: correctionReason,
+    });
+    if (error) return {
+      requestId: existingRequestId, violation: { type: 'credit_back_failed', reason: error.message },
       convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
     };
+  } else {
+    const fyStartYear = fyStartYearForDate(existing.start_date);
+    const { data: balance, error: balError } = await service
+      .from('leave_balances')
+      .select('id, used')
+      .eq('employee_id', existing.employee_id)
+      .eq('leave_type_id', existing.leave_type_id)
+      .eq('fy_start_year', fyStartYear)
+      .single();
+    if (balError || !balance) {
+      return {
+        requestId: existingRequestId,
+        violation: {
+          type: 'balance_not_found',
+          reason: balError?.message ?? `No leave_balances row for employee ${existing.employee_id}, type ${leaveType?.code}, FY${fyStartYear} — cannot reverse the debit.`,
+        },
+        convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
+      };
+    }
+
+    const { error: creditError } = await service
+      .from('leave_balances')
+      .update({ used: balance.used - existing.total_days, updated_at: new Date().toISOString() })
+      .eq('id', balance.id);
+    if (creditError) {
+      return {
+        requestId: existingRequestId,
+        violation: { type: 'credit_back_failed', reason: creditError.message },
+        convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
+      };
+    }
+
+    await service.from('balance_transactions').insert({
+      leave_balance_id: balance.id,
+      delta: existing.total_days,
+      reason: 'leave_cancelled',
+      reference_id: existingRequestId,
+      created_by: actingEmployeeId,
+      note: `HR correction: credited back ${existing.total_days} day(s) — leave_requests ${existingRequestId} reversed (was ${existing.status}, ${existing.start_date} to ${existing.end_date}). Reason: ${correctionReason}`,
+    });
+
+    const { error: updateError } = await service
+      .from('leave_requests')
+      .update({
+        status: 'cancelled',
+        corrected_by: actingEmployeeId,
+        correction_reason: correctionReason,
+        corrected_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', existingRequestId);
+    if (updateError) {
+      return {
+        requestId: existingRequestId,
+        violation: { type: 'update_failed', reason: updateError.message },
+        convertedToLwp: false, policyNotes: [], totalDays: existing.total_days, leaveRequest: existing,
+      };
+    }
   }
 
   await notifyLeaveEvent(service, {
@@ -1380,7 +1361,7 @@ export async function applyLeavePolicyAndMutateBalance(
     return hrCorrectExistingRequest(service, params.existingRequestId, params.actingEmployeeId, params.correctionReason);
   }
   if (params.source === 'manager_approval') {
-    return approveExistingRequest(service, params.existingRequestId, params.actingEmployeeId, approverRole, params.approvalComment);
+    return approveExistingRequest(service, params.existingRequestId, params.actingEmployeeId, approverRole, params.approvalComment, params.alternateLeaveTypeCode);
   }
   if (params.source === 'manager_reject') {
     return rejectExistingRequest(service, params.existingRequestId, params.actingEmployeeId, params.rejectionComment);
