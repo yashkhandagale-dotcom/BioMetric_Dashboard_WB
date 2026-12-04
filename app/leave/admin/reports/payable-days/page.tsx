@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   FileSpreadsheet,
@@ -153,8 +153,11 @@ export default function PayableDaysReportPage() {
 
   // Unmarked Absences Review Modal states
   const [showUnmarkedModal, setShowUnmarkedModal] = useState<boolean>(false);
+  const [reviewEmployee, setReviewEmployee] = useState<Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null>(null);
   const [unmarkedLoading, setUnmarkedLoading] = useState<boolean>(false);
   const [unmarkedData, setUnmarkedData] = useState<UnmarkedReportResponse | null>(null);
+  const [unmarkedError, setUnmarkedError] = useState<string | null>(null);
+  const unmarkedRequest = useRef<AbortController | null>(null);
   const [remindingAll, setRemindingAll] = useState<boolean>(false);
   const [remindedIds, setRemindedIds] = useState<Set<string>>(new Set());
   const [remindMessage, setRemindMessage] = useState<string | null>(null);
@@ -165,20 +168,37 @@ export default function PayableDaysReportPage() {
     isHalfDay?: boolean;
   } | null>(null);
 
-  async function fetchUnmarkedReport() {
+  async function fetchUnmarkedReport(employeeId?: string) {
+    unmarkedRequest.current?.abort();
+    const controller = new AbortController();
+    unmarkedRequest.current = controller;
+    const query = new URLSearchParams({ year: String(selectedYear), month: String(selectedMonth) });
+    if (employeeId) query.set('employeeId', employeeId);
     setUnmarkedLoading(true);
     setRemindMessage(null);
+    setUnmarkedData(null);
+    setUnmarkedError(null);
     try {
-      const res = await fetch(`/api/leave/admin/reports/payable-days/unmarked?year=${selectedYear}&month=${selectedMonth}`);
-      if (res.ok) {
-        const json: UnmarkedReportResponse = await res.json();
-        setUnmarkedData(json);
-      }
+      const res = await fetch(`/api/leave/admin/reports/payable-days/unmarked?${query}`, { signal: controller.signal });
+      if (!res.ok) throw new Error('Could not load unmarked absences.');
+      const json: UnmarkedReportResponse = await res.json();
+      if (!controller.signal.aborted) setUnmarkedData(json);
     } catch (err) {
-      console.warn('Could not load unmarked report:', err);
+      if (!controller.signal.aborted) setUnmarkedError(err instanceof Error ? err.message : 'Could not load unmarked absences.');
     } finally {
-      setUnmarkedLoading(false);
+      if (!controller.signal.aborted) setUnmarkedLoading(false);
     }
+  }
+
+  function openUnmarkedReview(employee: Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null = null) {
+    setReviewEmployee(employee);
+    setShowUnmarkedModal(true);
+    void fetchUnmarkedReport(employee?.employeeId);
+  }
+
+  function closeUnmarkedReview() {
+    unmarkedRequest.current?.abort();
+    setShowUnmarkedModal(false);
   }
 
   async function handleSendReminder(empId: string) {
@@ -359,10 +379,7 @@ export default function PayableDaysReportPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                fetchUnmarkedReport();
-                setShowUnmarkedModal(true);
-              }}
+              onClick={() => openUnmarkedReview()}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-bold transition-all shadow-xs"
               title="Review all unmarked absences, balances, and send reminders to employees"
             >
@@ -530,10 +547,7 @@ export default function PayableDaysReportPage() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                fetchUnmarkedReport();
-                setShowUnmarkedModal(true);
-              }}
+              onClick={() => openUnmarkedReview()}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-all shadow-sm"
             >
               <Bell size={14} />
@@ -822,10 +836,7 @@ export default function PayableDaysReportPage() {
                             )}
                             <button
                               type="button"
-                              onClick={() => {
-                                fetchUnmarkedReport();
-                                setShowUnmarkedModal(true);
-                              }}
+                              onClick={() => openUnmarkedReview(emp)}
                               className="text-[10px] text-indigo-600 dark:text-indigo-400 hover:underline block font-semibold mx-auto cursor-pointer"
                             >
                               Review &amp; Mark &rarr;
@@ -876,7 +887,7 @@ export default function PayableDaysReportPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-[var(--text-primary)]">
-                    Review Unmarked Leaves &amp; Send Reminders
+                    {reviewEmployee ? `Review Unmarked Leave · ${reviewEmployee.name}` : 'Review Unmarked Leaves & Send Reminders'}
                   </h3>
                   <p className="text-xs text-[var(--text-muted)]">
                     Payroll Cycle: {unmarkedData?.lwpWindow ? `${unmarkedData.lwpWindow.start} to ${unmarkedData.lwpWindow.end}` : '25th M-1 to 24th M'} • FY {unmarkedData?.fyLabel ?? ''}
@@ -885,7 +896,7 @@ export default function PayableDaysReportPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowUnmarkedModal(false)}
+                onClick={closeUnmarkedReview}
                 className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
               >
                 <X size={18} />
@@ -893,7 +904,7 @@ export default function PayableDaysReportPage() {
             </div>
 
             {/* Quick Metrics Bar */}
-            {unmarkedData && (
+            {!reviewEmployee && unmarkedData && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3.5 border-b border-[var(--border)] bg-[var(--bg-surface)]/40 text-xs">
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
                   <span className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider block">Staff with Absences</span>
@@ -915,7 +926,7 @@ export default function PayableDaysReportPage() {
             )}
 
             {/* Remind All Action Header */}
-            <div className="px-6 py-3 border-b border-[var(--border)] bg-[var(--bg-elevated)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            {!reviewEmployee && <div className="px-6 py-3 border-b border-[var(--border)] bg-[var(--bg-elevated)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <p className="text-[var(--text-muted)] max-w-xl">
                 Notify employees in-app &amp; via email of their exact unmarked dates and live balances (SL, CL, PL) before the 24th payroll cutoff.
               </p>
@@ -928,7 +939,7 @@ export default function PayableDaysReportPage() {
                 {remindingAll ? <RefreshCw size={14} className="animate-spin" /> : <Mail size={14} />}
                 <span>Remind All Staff ({unmarkedData?.employees.length ?? 0})</span>
               </button>
-            </div>
+            </div>}
 
             {/* Feedback banner */}
             {remindMessage && (
@@ -945,12 +956,16 @@ export default function PayableDaysReportPage() {
                   <RefreshCw size={24} className="animate-spin text-[var(--accent)]" />
                   <span className="text-xs font-medium">Scanning biometric punches and leave balances…</span>
                 </div>
+              ) : unmarkedError ? (
+                <p role="alert" className="py-8 text-center text-sm text-rose-600 dark:text-rose-400">{unmarkedError}</p>
               ) : !unmarkedData || unmarkedData.employees.length === 0 ? (
                 <div className="py-16 text-center space-y-2">
                   <CheckCircle2 size={36} className="text-emerald-500 mx-auto" />
                   <h4 className="font-bold text-sm text-[var(--text-primary)]">All Clear! No Unmarked Absences</h4>
                   <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto">
-                    Every employee with missing punches in this payroll cycle already has a corresponding approved leave or regularisation request.
+                    {reviewEmployee
+                      ? 'This employee has no unmarked absences in the selected payroll cycle.'
+                      : 'Every employee with missing punches in this payroll cycle already has a corresponding approved leave or regularisation request.'}
                   </p>
                 </div>
               ) : (
@@ -1066,7 +1081,7 @@ export default function PayableDaysReportPage() {
               </span>
               <button
                 type="button"
-                onClick={() => setShowUnmarkedModal(false)}
+                onClick={closeUnmarkedReview}
                 className="px-4 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold transition-all cursor-pointer"
               >
                 Close
@@ -1087,7 +1102,7 @@ export default function PayableDaysReportPage() {
           onClose={() => setRecordLeaveFor(null)}
           onSuccess={() => {
             setRecordLeaveFor(null);
-            fetchUnmarkedReport();
+            fetchUnmarkedReport(reviewEmployee?.employeeId);
             fetchReport();
           }}
         />

@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = req.nextUrl;
+    const employeeId = searchParams.get('employeeId');
     const now = new Date();
     const year = parseInt(searchParams.get('year') ?? String(now.getUTCFullYear()), 10);
     const month = parseInt(searchParams.get('month') ?? String(now.getUTCMonth() + 1), 10);
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
 
     // 2. Fetch employee balances for current FY
     const fyStartYear = getFYStartYear(new Date(year, month - 1, 15));
-    const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear);
+    const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear, employeeId ?? undefined);
     const balanceMap = new Map<string, { sl: number; cl: number; pl: number; totalPaid: number }>();
     for (const b of balanceRows ?? []) {
       const sl = Number((b.SL ?? 0).toFixed(2));
@@ -88,6 +89,7 @@ export async function GET(req: NextRequest) {
 
     // Process full-day absentees
     for (const a of absentees ?? []) {
+      if (employeeId && a.employeeId !== employeeId) continue;
       if (!employeeMap.has(a.employeeId)) {
         const bal = balanceMap.get(a.employeeId) ?? { sl: 0, cl: 0, pl: 0, totalPaid: 0 };
         employeeMap.set(a.employeeId, {
@@ -114,6 +116,7 @@ export async function GET(req: NextRequest) {
 
     // Process half-day candidates
     for (const h of halfDayCandidates ?? []) {
+      if (employeeId && h.employeeId !== employeeId) continue;
       if (!employeeMap.has(h.employeeId)) {
         const bal = balanceMap.get(h.employeeId) ?? { sl: 0, cl: 0, pl: 0, totalPaid: 0 };
         employeeMap.set(h.employeeId, {
