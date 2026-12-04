@@ -1,5 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
+import { getEffectiveApproverId } from '@/lib/leaveSupabase/organization';
+
+function approvalRequestTable(notification: { type: string; title: string }) {
+  const title = notification.title.toLowerCase();
+  if (notification.type === 'wfh_submitted') return 'wfh_requests';
+  if (notification.type === 'leave_submitted') return 'leave_requests';
+  if (notification.type === 'leave_reminder') {
+    if (title.includes('requested a day be regularised') || title.includes('regularisation request is waiting on you')) {
+      return 'leave_regularisations';
+    }
+    if (title.includes('waiting on you')) return 'leave_requests';
+  }
+  return null;
+}
 
 // notifyLeaveEvent.ts / sendLeaveReminder have been writing rows into
 // `notifications` since the leave tracker overhaul (see that file's
@@ -16,7 +30,7 @@ export async function GET(_req: NextRequest) {
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
 
-  const { data: actingEmployee } = await supabase.from('employees').select('id').eq('auth_user_id', user.id).maybeSingle();
+  const { data: actingEmployee } = await supabase.from('employees').select('id, role').eq('auth_user_id', user.id).maybeSingle();
   if (!actingEmployee) return NextResponse.json({ error: 'Employee record not found for this account' }, { status: 403 });
 
   const service = createLeaveServiceClient();
@@ -29,8 +43,51 @@ export async function GET(_req: NextRequest) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const unreadCount = (data ?? []).filter((n) => !n.is_read).length;
-  return NextResponse.json({ notifications: data ?? [], unreadCount });
+  const notifications = data ?? [];
+  const canReview = ['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role);
+  const requests = new Map<string, string>();
+
+  if (canReview) {
+    const tables = ['leave_requests', 'wfh_requests', 'leave_regularisations'] as const;
+    const lookups = await Promise.all(tables.map(async (table) => {
+      const ids = [...new Set(notifications.flatMap((notification) =>
+        approvalRequestTable(notification) === table && notification.leave_request_id ? [notification.leave_request_id] : []
+      ))];
+      if (!ids.length) return null;
+      const result = await service.from(table).select('id, employee_id')
+        .in('id', ids).eq('status', 'pending');
+      for (const row of result.data ?? []) requests.set(`${table}:${row.id}`, row.employee_id);
+      return result.error;
+    }));
+    const lookupError = lookups.find(Boolean);
+    if (lookupError) return NextResponse.json({ error: lookupError.message }, { status: 500 });
+  }
+
+  const allowedEmployees = new Set<string>();
+  const employeeIds = [...new Set(requests.values())].filter((id) => id !== actingEmployee.id);
+  if (employeeIds.length > 0) {
+    const { data: employees, error: employeeError } = await service.from('employees')
+      .select('id, department, reporting_lead_id').in('id', employeeIds);
+    if (employeeError) return NextResponse.json({ error: employeeError.message }, { status: 500 });
+    await Promise.all((employees ?? []).map(async (employee) => {
+      const { approverId } = await getEffectiveApproverId(service, employee);
+      if (approverId === actingEmployee.id) allowedEmployees.add(employee.id);
+    }));
+  }
+
+  const visibleNotifications = notifications.flatMap((notification) => {
+    const table = approvalRequestTable(notification);
+    if (!table) return [{ ...notification, can_review: false, can_quick_approve: false }];
+    const employeeId = requests.get(`${table}:${notification.leave_request_id}`);
+    if (!employeeId || !allowedEmployees.has(employeeId)) return [];
+    return [{
+      ...notification,
+      can_review: true,
+      can_quick_approve: table === 'leave_requests' && actingEmployee.role !== 'hr_super_admin',
+    }];
+  });
+  const unreadCount = visibleNotifications.filter((n) => !n.is_read).length;
+  return NextResponse.json({ notifications: visibleNotifications, unreadCount });
 }
 
 // Marks one notification (or, with `all: true`, every unread notification

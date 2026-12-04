@@ -27,6 +27,8 @@ type Notification = {
   is_read: boolean;
   created_at: string;
   leave_request_id: string | null;
+  can_review: boolean;
+  can_quick_approve: boolean;
 };
 
 const PANEL_HEIGHT = 520;
@@ -92,7 +94,11 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
     setLoading(true);
     try {
       const res = await fetch('/api/leave/notifications');
-      if (!res.ok) return;
+      if (!res.ok) {
+        setItems([]);
+        setUnreadCount(0);
+        return;
+      }
       const body = await res.json();
       setItems(body.notifications ?? []);
       setUnreadCount(body.unreadCount ?? 0);
@@ -170,6 +176,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
 
   useEffect(() => {
     if (!open) return;
+    load();
     computePlacement();
     window.addEventListener('resize', computePlacement);
     window.addEventListener('scroll', computePlacement, true);
@@ -177,7 +184,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
       window.removeEventListener('resize', computePlacement);
       window.removeEventListener('scroll', computePlacement, true);
     };
-  }, [open, computePlacement]);
+  }, [open, computePlacement, load]);
 
   const ackOne = useCallback((id: string) => {
     setItems((prev) => {
@@ -342,8 +349,8 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
             {displayItems.map((n) => {
               const { Icon, className } = iconFor(n.type, n.title);
               const isPendingForEmployee = n.title.toLowerCase().includes('your leave request is still pending') || (n.title.toLowerCase().includes('pending') && !n.title.toLowerCase().includes('waiting on you'));
-              const isMissingApplicationForEmp = n.title.toLowerCase().includes('apply for your leave') || n.title.toLowerCase().includes('unrecorded absence');
-              const isManagerApprovalAction = (n.type === 'leave_submitted' || n.title.toLowerCase().includes('waiting on you') || n.title.toLowerCase().includes('applied for leave')) && !!n.leave_request_id;
+              const isMissingApplicationForEmp = n.title.toLowerCase().includes('apply for your leave');
+              const isManagerApprovalAction = n.can_review && !!n.leave_request_id;
 
               return (
                 <li
@@ -383,7 +390,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                             <CalendarPlus size={13} />
                             Apply for Leave
                           </button>
-                        ) : isPendingForEmployee ? (
+                        ) : isPendingForEmployee && !isManagerApprovalAction ? (
                           /* 2. Employee with already-applied leave -> Just info status, NO apply button */
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-md">
                             ⏳ Pending Approval
@@ -399,16 +406,18 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                               <ExternalLink size={12} />
                               Review
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleQuickApprove(n.leave_request_id!, n.id)}
-                              disabled={actionInProgress === n.leave_request_id}
-                              className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-xl shadow-sm transition-all disabled:opacity-50"
-                              title="Quick Approve"
-                            >
-                              <ThumbsUp size={12} />
-                              Approve
-                            </button>
+                            {n.can_quick_approve && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickApprove(n.leave_request_id!, n.id)}
+                                disabled={actionInProgress === n.leave_request_id}
+                                className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-xl shadow-sm transition-all disabled:opacity-50"
+                                title="Quick Approve"
+                              >
+                                <ThumbsUp size={12} />
+                                Approve
+                              </button>
+                            )}
                           </div>
                         ) : null}
 

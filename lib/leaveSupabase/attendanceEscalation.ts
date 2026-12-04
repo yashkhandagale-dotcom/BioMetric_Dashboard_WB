@@ -326,6 +326,7 @@ export async function respondToAttendanceException(
 
     if (regularisationId) {
       await notifyEmployeeRegularisationRequest(service, {
+        requestId: regularisationId,
         employeeId: input.employeeId,
         date: exception.exception_date,
         reason: `Missed punch: ${input.note.trim()}`,
@@ -663,7 +664,7 @@ export async function sendEscalationReminder(
       ? `Final reminder: ${emp?.full_name ?? 'an employee'}'s regularisation request is waiting on you`
       : `Reminder: ${emp?.full_name ?? 'an employee'}'s regularisation request is waiting on you`,
     body: `A regularisation request for ${reg.regularised_date} is still pending your decision.${isFinal ? ' This is the final reminder before it may be converted to Leave Without Pay.' : ''}`,
-    leave_request_id: null,
+    leave_request_id: reg.id,
   });
 
   return { ok: true, reminderCount: reminderCount ?? undefined, isFinalReminder: isFinal };

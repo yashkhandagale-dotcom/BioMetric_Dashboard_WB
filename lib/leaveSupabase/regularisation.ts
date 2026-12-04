@@ -175,13 +175,13 @@ export async function createEmployeeRegularisationRequest(
 
   if (error || !data) return { id: null, error: error?.message ?? 'Could not save this regularisation request.' };
 
-  await notifyEmployeeRegularisationRequest(supabase, input);
+  await notifyEmployeeRegularisationRequest(supabase, { ...input, requestId: data.id });
   return { id: data.id, error: null };
 }
 
 export async function notifyEmployeeRegularisationRequest(
   supabase: SupabaseClient,
-  input: { employeeId: string; date: string; reason: string }
+  input: { employeeId: string; date: string; reason: string; requestId: string }
 ): Promise<void> {
   const { data: employee } = await supabase
     .from('employees')
@@ -199,7 +199,7 @@ export async function notifyEmployeeRegularisationRequest(
         type: 'leave_reminder',
         title: `${employee.full_name} requested a day be regularised`,
         body: `${employee.full_name} asked to regularise ${input.date}: ${input.reason}`,
-        leave_request_id: null,
+        leave_request_id: input.requestId,
       });
     }
   }
