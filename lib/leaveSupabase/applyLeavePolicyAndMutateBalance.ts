@@ -87,6 +87,7 @@ export interface ApplyLeavePolicyAndMutateBalanceParams {
   // manager_approval — optional note or discretion rationale when approving
   approvalComment?: string;
   alternateLeaveTypeCode?: 'SL' | 'CL' | 'PL';
+  convertToLwpReason?: string;
   // hr_correction only — required. Why HR is reversing an already-
   // approved/auto_lwp request after the fact (typically after its dates
   // have already passed, which is exactly why this isn't routed through
@@ -654,7 +655,8 @@ async function approveExistingRequest(
   actingEmployeeId: string | null | undefined,
   approverRole: 'lead' | 'manager' | 'hr',
   approvalComment?: string,
-  alternateLeaveTypeCode?: 'SL' | 'CL' | 'PL'
+  alternateLeaveTypeCode?: 'SL' | 'CL' | 'PL',
+  convertToLwpReason?: string
 ): Promise<ApplyLeavePolicyAndMutateBalanceResult> {
   if (!existingRequestId) {
     return {
@@ -686,13 +688,19 @@ async function approveExistingRequest(
 
   const currentLeaveType: LeaveTypeRow = Array.isArray(existing.leave_types) ? existing.leave_types[0] : existing.leave_types;
 
-  const { data: allocation, error: approvalError } = await service.rpc('fn_approve_leave_with_balance_allocation', {
-    p_request_id: existingRequestId,
-    p_alternate: alternateLeaveTypeCode ?? null,
-    p_approver_id: actingEmployeeId ?? null,
-    p_approver_role: approverRole,
-    p_comment: approvalComment ?? null,
-  });
+  const { data: allocation, error: approvalError } = convertToLwpReason
+    ? await service.rpc('fn_hr_approve_leave_as_lwp', {
+      p_request_id: existingRequestId,
+      p_approver_id: actingEmployeeId ?? null,
+      p_reason: convertToLwpReason,
+    })
+    : await service.rpc('fn_approve_leave_with_balance_allocation', {
+      p_request_id: existingRequestId,
+      p_alternate: alternateLeaveTypeCode ?? null,
+      p_approver_id: actingEmployeeId ?? null,
+      p_approver_role: approverRole,
+      p_comment: approvalComment ?? null,
+    });
   if (approvalError) {
     return {
       requestId: existingRequestId,
@@ -706,6 +714,7 @@ async function approveExistingRequest(
   const policyNotes = charges.length > 1
     ? ['Approved using ' + charges.map(([code, days]) => `${days} day(s) of ${code}`).join(' and ') + '.']
     : [];
+  if (convertToLwpReason) policyNotes.push('Approved as Leave Without Pay.');
 
   await notifyLeaveEvent(service, {
     type: 'approved',
@@ -713,7 +722,7 @@ async function approveExistingRequest(
     employeeId: existing.employee_id,
     source: 'manager_approval',
     convertedToLwp: false,
-    leaveTypeCode: currentLeaveType.code as TrackerLeaveTypeCode,
+    leaveTypeCode: convertToLwpReason ? 'LWP' : currentLeaveType.code as TrackerLeaveTypeCode,
     isHalfDay: !!existing.is_half_day,
     startDate: existing.start_date,
     endDate: existing.end_date,
@@ -723,10 +732,10 @@ async function approveExistingRequest(
   const persisted = persistedRequest ?? existing;
   return {
     requestId: existingRequestId,
-    convertedToLwp: false,
+    convertedToLwp: !!convertToLwpReason,
     policyNotes,
     totalDays: Number(persisted.total_days),
-    leaveRequest: { ...persisted, leave_type_id: currentLeaveType.id, status: 'approved' },
+    leaveRequest: { ...persisted, status: 'approved' },
   };
 }
 
@@ -1361,7 +1370,7 @@ export async function applyLeavePolicyAndMutateBalance(
     return hrCorrectExistingRequest(service, params.existingRequestId, params.actingEmployeeId, params.correctionReason);
   }
   if (params.source === 'manager_approval') {
-    return approveExistingRequest(service, params.existingRequestId, params.actingEmployeeId, approverRole, params.approvalComment, params.alternateLeaveTypeCode);
+    return approveExistingRequest(service, params.existingRequestId, params.actingEmployeeId, approverRole, params.approvalComment, params.alternateLeaveTypeCode, params.convertToLwpReason);
   }
   if (params.source === 'manager_reject') {
     return rejectExistingRequest(service, params.existingRequestId, params.actingEmployeeId, params.rejectionComment);

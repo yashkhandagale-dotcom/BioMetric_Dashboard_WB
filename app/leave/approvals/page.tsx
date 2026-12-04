@@ -71,9 +71,6 @@ export default async function LeaveApprovalsHome() {
   const isHrSuperAdmin = employee.role === 'hr_super_admin';
   const isLead = employee.role === 'lead';
   const isManager = employee.role === 'manager';
-  // HR Admin (hr_super_admin) is remind-only — can't approve/reject.
-  // Everyone else who reaches this queue (manager/lead/hr) approves
-  // directly and doesn't get a separate remind action.
   const canApprove = !isHrSuperAdmin;
   const canRemind = isHr;
   if (!isManager && !isLead && !isHr) {
@@ -205,20 +202,32 @@ export default async function LeaveApprovalsHome() {
   // no new balance math. One call per distinct employee in the queue
   // rather than per row, since a person can have more than one pending
   // request.
-  const balanceByEmployee = new Map<string, Awaited<ReturnType<typeof getEmployeeBalanceBreakdown>>['rows']>();
+  const balanceByEmployee = new Map<string, Awaited<ReturnType<typeof getEmployeeBalanceBreakdown>>>();
   const balanceLookups = new Map(rows.map((row) => {
     const fy = getFYStartYear(new Date(`${row.start_date}T12:00:00`));
     return [`${row.employee_id}:${fy}`, { employeeId: row.employee_id, fy }] as const;
   }));
   await Promise.all(Array.from(balanceLookups, async ([key, { employeeId, fy }]) => {
-    const { rows: breakdown } = await getEmployeeBalanceBreakdown(queryClient, employeeId, fy);
+    const breakdown = await getEmployeeBalanceBreakdown(queryClient, employeeId, fy);
     balanceByEmployee.set(key, breakdown);
   }));
 
   const requests: PendingApprovalRequest[] = rows.map((r) => {
     const fy = getFYStartYear(new Date(`${r.start_date}T12:00:00`));
-    const balances = balanceByEmployee.get(`${r.employee_id}:${fy}`) ?? [];
-    const balanceForType = balances.find((b) => b.code === r.leave_types!.code);
+    const breakdown = balanceByEmployee.get(`${r.employee_id}:${fy}`);
+    const balances = breakdown?.rows ?? [];
+    const paidBalances = [
+      { code: 'SL', label: 'Sick Leave' },
+      { code: 'CL', label: 'Casual Leave' },
+      { code: 'PL', label: 'Planned Leave' },
+    ].map(({ code, label }) => {
+      const balance = balances.find((row) => row.code === code);
+      return {
+        code,
+        label: balance?.label ?? label,
+        remaining: breakdown && !breakdown.error ? balance?.remaining ?? 0 : null,
+      };
+    });
     return {
       id: r.id,
       employeeName: r.employees!.full_name,
@@ -234,8 +243,7 @@ export default async function LeaveApprovalsHome() {
       reason: r.reason,
       isLwpOverride: r.is_lwp_override,
       lwpOverrideReason: r.lwp_override_reason,
-      currentBalance: balanceForType?.remaining ?? (r.leave_types!.code === 'LWP' ? null : 0),
-      otherBalances: balances.filter((balance) => balance.code !== r.leave_types!.code && balance.code !== 'LWP'),
+      paidBalances,
     };
   });
 
@@ -304,6 +312,7 @@ export default async function LeaveApprovalsHome() {
         missedPunchRequests={missedPunchRequests}
         isHr={isHr}
         canApprove={canApprove}
+        canApproveAsHrSuperAdmin={isHrSuperAdmin}
         canRemind={canRemind}
       />
     </div>

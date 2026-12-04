@@ -64,10 +64,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     overrideHalfDaySession,
     managerNote,
     alternateLeaveTypeCode,
+    convertToLwpReason,
   } = body || {};
 
   if (alternateLeaveTypeCode !== undefined && !['SL', 'CL', 'PL'].includes(alternateLeaveTypeCode)) {
     return NextResponse.json({ error: 'Choose an eligible paid leave balance.' }, { status: 400 });
+  }
+
+  if (convertToLwpReason !== undefined) {
+    if (!isHr) return NextResponse.json({ error: 'Only HR can use this LWP approval action.' }, { status: 403 });
+    if (typeof convertToLwpReason !== 'string' || !convertToLwpReason.trim()) {
+      return NextResponse.json({ error: 'Enter a reason for approving this request as Leave Without Pay.' }, { status: 400 });
+    }
+    if (alternateLeaveTypeCode || overrideLeaveTypeCode || overrideStartDate || overrideEndDate ||
+        overrideTotalDays !== undefined || overrideIsHalfDay !== undefined || overrideHalfDaySession) {
+      return NextResponse.json({ error: 'Approve as LWP without changing the request dates or selecting a paid balance.' }, { status: 400 });
+    }
   }
 
   // Discretionary manager override: allow updating leave type, dates, or total days prior to debit
@@ -119,6 +131,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     actingEmployeeId: actingEmployee.id,
     approvalComment: managerNote,
     alternateLeaveTypeCode,
+    convertToLwpReason: convertToLwpReason?.trim(),
     approverRole: isHr && !isEffectiveApprover ? 'hr' : via === 'lead' ? 'lead' : 'manager',
   });
 

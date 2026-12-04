@@ -21,8 +21,7 @@ export type PendingApprovalRequest = {
   reason: string;
   isLwpOverride: boolean;
   lwpOverrideReason: string | null;
-  currentBalance: number | null;
-  otherBalances: { code: string; label: string; remaining: number }[];
+  paidBalances: { code: string; label: string; remaining: number | null }[];
 };
 
 import { formatOrdinalDate, formatOrdinalDateRange } from '@/lib/dateFormat';
@@ -42,20 +41,25 @@ function initials(name: string) {
 
 const FIELD_LABEL_CLASS =
   'text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]';
+const formatDays = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 
 export default function ApprovalCard({
   request,
   canApprove,
+  canApproveAsHrSuperAdmin,
   canRemind,
 }: {
   request: PendingApprovalRequest;
   canApprove: boolean;
+  canApproveAsHrSuperAdmin: boolean;
   canRemind: boolean;
 }) {
   const router = useRouter();
 
   const [rejecting, setRejecting] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [convertingToLwp, setConvertingToLwp] = useState(false);
+  const [lwpReason, setLwpReason] = useState('');
   const [confirmingApprove, setConfirmingApprove] = useState(false);
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [comment, setComment] = useState('');
@@ -70,9 +74,11 @@ export default function ApprovalCard({
   const [overrideDays, setOverrideDays] = useState(request.totalDays);
   const [managerNote, setManagerNote] = useState('');
   const [alternateLeaveType, setAlternateLeaveType] = useState('');
-  const paidDaysAvailable = Math.max(0, request.currentBalance ?? 0);
-  const shortfall = request.leaveTypeCode === 'LWP' ? 0 : Math.max(0, request.totalDays - paidDaysAvailable);
-  const alternate = request.otherBalances.find((balance) => balance.code === alternateLeaveType);
+  const currentBalance = request.paidBalances.find((balance) => balance.code === request.leaveTypeCode)?.remaining;
+  const paidDaysAvailable = Math.max(0, currentBalance ?? 0);
+  const shortfall = currentBalance == null ? 0 : Math.max(0, request.totalDays - paidDaysAvailable);
+  const otherBalances = request.paidBalances.filter((balance) => balance.code !== request.leaveTypeCode);
+  const alternate = otherBalances.find((balance) => balance.code === alternateLeaveType);
 
   async function handleRemind() {
     setLoading(true);
@@ -101,7 +107,7 @@ export default function ApprovalCard({
     }
   }
 
-  async function handleApprove() {
+  async function handleApprove(convertToLwp = false) {
     setConfirmingApprove(false);
     setLoading(true);
     setError(null);
@@ -112,7 +118,7 @@ export default function ApprovalCard({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ alternateLeaveTypeCode: alternateLeaveType || undefined }),
+          body: JSON.stringify(convertToLwp ? { convertToLwpReason: lwpReason.trim() } : { alternateLeaveTypeCode: alternateLeaveType || undefined }),
         }
       );
 
@@ -234,17 +240,17 @@ export default function ApprovalCard({
       </div>
 
       {/* Metric Tiles Grid */}
-      <div className="grid grid-cols-2 gap-2 text-xs">
+      <div className="grid grid-cols-3 gap-2 text-xs">
         <div className="bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] rounded-xl p-2.5">
           <p className={FIELD_LABEL_CLASS}>Leave Type</p>
-          <p className="text-[var(--text-primary)] font-bold text-sm mt-1 truncate">
+          <p className="text-[var(--text-primary)] font-bold text-sm mt-1">
             {request.leaveTypeLabel}
           </p>
         </div>
 
         <div className="bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] rounded-xl p-2.5">
           <p className={FIELD_LABEL_CLASS}>Dates</p>
-          <p className="text-[var(--text-primary)] font-semibold text-xs mt-1 truncate">
+          <p className="text-[var(--text-primary)] font-semibold text-xs mt-1">
             {formatDateRange(request.startDate, request.endDate)}
             {request.isHalfDay &&
               ` (${request.halfDaySession ?? 'half day'})`}
@@ -257,18 +263,21 @@ export default function ApprovalCard({
             {request.totalDays} <span className="text-[10px] font-normal text-[var(--text-muted)]">days</span>
           </p>
         </div>
-
-        <div className="bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] rounded-xl p-2.5">
-          <p className={FIELD_LABEL_CLASS}>
-            Balance ({request.leaveTypeCode})
-          </p>
-          <p className="text-[var(--text-primary)] font-extrabold text-base mt-0.5 tabular-nums">
-            {request.currentBalance !== null
-              ? request.currentBalance.toFixed(1)
-              : '—'}
-          </p>
-        </div>
       </div>
+
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
+        <h3 className={FIELD_LABEL_CLASS}>Available paid leave</h3>
+        <dl className="mt-2 grid grid-cols-3 gap-2">
+          {request.paidBalances.map(({ code, label, remaining }) => (
+            <div key={code} className={`rounded-lg p-2 ${code === request.leaveTypeCode ? 'bg-[var(--accent)]/10' : ''}`}>
+              <dt className="text-xs text-[var(--text-muted)]">{label}</dt>
+              <dd className="mt-1 text-sm font-bold tabular-nums text-[var(--text-primary)]">
+                {remaining === null ? 'Unavailable' : `${formatDays.format(remaining)} days`}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
 
       {/* LWP Banner */}
       {request.isLwpOverride && request.lwpOverrideReason && (
@@ -293,7 +302,26 @@ export default function ApprovalCard({
       )}
 
       {/* Actions */}
-      {rejecting ? (
+      {convertingToLwp ? (
+        <form className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (lwpReason.trim()) void handleApprove(true);
+        }}>
+          <label className="block space-y-1.5 text-xs text-[var(--text-primary)]">
+            <span>Reason for approving the full request as Leave Without Pay</span>
+            <textarea required value={lwpReason} onChange={(event) => setLwpReason(event.target.value)}
+              className="block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5" rows={2} />
+          </label>
+          <div className="flex gap-2">
+            <button type="submit" disabled={loading || !lwpReason.trim()} className="rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+              {loading ? 'Approving…' : 'Confirm LWP approval'}
+            </button>
+            <button type="button" disabled={loading} onClick={() => { setConvertingToLwp(false); setError(null); }} className="px-2 text-xs text-[var(--text-muted)]">
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : rejecting ? (
         <div className="mt-auto pt-3.5 space-y-3 border-t border-[var(--border-subtle)]">
           <textarea
             value={comment}
@@ -416,7 +444,7 @@ export default function ApprovalCard({
         </div>
       ) : (
         <div className="mt-auto space-y-3">
-          {canApprove && shortfall > 0 && (
+          {(canApprove || canApproveAsHrSuperAdmin) && shortfall > 0 && (
             <label className="block space-y-1.5 text-xs text-[var(--text-primary)]">
               <span>Use {paidDaysAvailable} day(s) of {request.leaveTypeLabel} and cover {shortfall} day(s) from another balance.</span>
               <select
@@ -425,23 +453,22 @@ export default function ApprovalCard({
                 className="block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5"
               >
                 <option value="">Choose another leave balance</option>
-                {request.otherBalances.map((balance) => (
-                  <option key={balance.code} value={balance.code} disabled={balance.remaining <= 0}>
-                    {balance.label} ({Math.max(0, balance.remaining)} days available)
+                {otherBalances.map((balance) => (
+                  <option key={balance.code} value={balance.code} disabled={(balance.remaining ?? 0) <= 0}>
+                    {balance.label} ({formatDays.format(Math.max(0, balance.remaining ?? 0))} days available)
                   </option>
                 ))}
               </select>
-              {!request.otherBalances.some((balance) => balance.remaining > 0) && (
+              {!otherBalances.some((balance) => (balance.remaining ?? 0) > 0) && (
                 <span className="block text-amber-700 dark:text-amber-300">No other paid leave balance is available.</span>
               )}
-              {alternate && alternate.remaining < shortfall && (
+              {alternate && (alternate.remaining ?? 0) < shortfall && (
                 <span className="block text-amber-700 dark:text-amber-300">This balance is below the current shortfall. Approval rechecks the balances after attendance adjustments.</span>
               )}
             </label>
           )}
           <div className="flex items-center gap-1.5 pt-3.5 border-t border-[var(--border-subtle)]">
-            {canApprove && (
-              <>
+            {(canApprove || canApproveAsHrSuperAdmin) && (
                 <button
                   type="button"
                   onClick={() => setConfirmingApprove(true)}
@@ -450,7 +477,15 @@ export default function ApprovalCard({
                 >
                   {loading ? 'Approving…' : 'Approve'}
                 </button>
-
+            )}
+            {canApproveAsHrSuperAdmin && request.leaveTypeCode !== 'LWP' && (
+              <button type="button" disabled={loading} onClick={() => { setConvertingToLwp(true); setError(null); }}
+                className="rounded-xl border border-amber-500/40 px-3 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Approve as LWP
+              </button>
+            )}
+            {canApprove && (
+              <>
                 <button
                   type="button"
                   onClick={() => setEditing(true)}
@@ -492,10 +527,13 @@ export default function ApprovalCard({
       {confirmingApprove && (
         <ConfirmDialog
           title="Approve this leave request?"
+          items={request.paidBalances.map(({ label, remaining }) =>
+            `${label} · ${remaining === null ? 'Balance unavailable' : `${formatDays.format(remaining)} days available`}`
+          )}
           message={alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${formatDateRange(request.startDate, request.endDate)}?`}
           confirmLabel="Yes, approve"
           cancelLabel="Cancel"
-          onConfirm={handleApprove}
+          onConfirm={() => handleApprove()}
           onCancel={() => setConfirmingApprove(false)}
         />
       )}

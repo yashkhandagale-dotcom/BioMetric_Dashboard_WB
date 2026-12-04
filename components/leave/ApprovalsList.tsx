@@ -95,6 +95,7 @@ export default function ApprovalsList({
   missedPunchRequests = [],
   isHr,
   canApprove,
+  canApproveAsHrSuperAdmin,
   canRemind,
 }: {
   requests: PendingApprovalRequest[];
@@ -103,6 +104,7 @@ export default function ApprovalsList({
   missedPunchRequests?: PendingMissedPunchRequest[];
   isHr: boolean;
   canApprove: boolean;
+  canApproveAsHrSuperAdmin: boolean;
   canRemind: boolean;
 }) {
   const [search, setSearch] = useState('');
@@ -294,7 +296,7 @@ export default function ApprovalsList({
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
             {pageItems.map((item) => {
               if (item.kind === 'leave') {
-                return <ApprovalCard key={item.id} request={item.data} canApprove={canApprove} canRemind={canRemind} />;
+                return <ApprovalCard key={item.id} request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind} />;
               }
               if (item.kind === 'wfh') {
                 return <WfhApprovalCard key={item.id} request={item.data} canApprove={canApprove} />;
