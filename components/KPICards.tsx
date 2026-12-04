@@ -82,7 +82,6 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
 
   const targetMinutes = targetShiftMinutes(t.shiftStartMinutes, t.shiftEndMinutes);
   const targetHours = targetMinutes / 60;
-  const shiftStartStr = minsToClockStr(t.shiftStartMinutes);
   const shiftEndStr = minsToClockStr(t.shiftEndMinutes);
 
   const cards: CardDef[] = isDay ? [
@@ -114,16 +113,16 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
       },
     },
     {
-      label: 'Late Arrivals',
+      label: 'Late Days',
       value: `${kpi.lateCount}`,
-      sub: `punched in after shift start today`,
+      sub: `worked fewer than 8 effective hours today`,
       status: kpi.lateCount === 0 ? 'green' : kpi.lateCount <= 5 ? 'amber' : 'red',
       filter: 'late',
       info: {
-        title: 'Late Arrivals Today',
-        description: `Employees who checked in after ${t.graceMinutes}min grace past ${shiftStartStr} today.`,
-        formula: 'Count of employees with in-time > shift start + grace period',
-        example: '5 late arrivals today',
+        title: 'Late Days Today',
+        description: `Employees with recorded effective work time below 8 hours today.`,
+        formula: 'Count of employees with effective work time below 8 hours',
+        example: '5 late days today',
       },
     },
     {
@@ -155,13 +154,13 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
     {
       label: 'Productivity Lost',
       value: minutesToHHMM(Math.round(kpi.productivityLostHours * 60)),
-      sub: `hours lost today to late/early`,
+      sub: `effective work hours below target today`,
       status: getStatus((kpi.productivityLostHours / (kpi.presentCount * targetHours || 1)) * 100, t.productivityLostGreen, t.productivityLostAmber, true),
       filter: 'present',
       info: {
         title: 'Productivity Lost Today',
-        description: 'Sum of late + early-exit minutes for all present employees today, expressed in hours.',
-        formula: 'Σ(late_mins + early_mins) ÷ 60',
+        description: 'Total effective work time below the shift target across present employees today.',
+        formula: 'Total minutes below the effective shift target ÷ 60',
         example: '4.2 hrs lost across all employees today',
       },
     },
@@ -193,14 +192,14 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
       },
     },
     {
-      label: 'Late Arrival Rate',
+      label: 'Late Rate',
       value: `${kpi.lateArrivalRate.toFixed(1)}%`,
       sub: `${kpi.lateCount} late days of ${Math.round(kpi.presentCount)} present`,
       status: getStatus(kpi.lateArrivalRate, t.lateRateGreen, t.lateRateAmber, true),
       filter: 'late',
       info: {
-        title: 'Late Arrival Rate',
-        description: `% of present days where in-punch was after ${shiftStartStr} beyond the ${t.graceMinutes}-min grace period.`,
+        title: 'Late Rate',
+        description: `Percentage of present days flagged for completing fewer than 8 effective work hours.`,
         formula: '(Late days ÷ Present days) × 100%',
         example: '10 late of 80 present = 12.5% (amber).',
       },
@@ -226,9 +225,9 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
       filter: 'present',
       info: {
         title: 'Productivity Lost',
-        description: `Person-capacity lost to late/early. Denominator = present days × ${minutesToHHMM(targetMinutes)} effective shift target.`,
-        formula: `Σ(late+early mins) ÷ (present days × ${targetMinutes}) × 100%`,
-        example: '30 min late + 15 min early = 45 min lost ÷ 540 = 8.3%.',
+        description: `Effective work time below the shift target. Denominator = present days × ${minutesToHHMM(targetMinutes)} effective shift target.`,
+        formula: `Total minutes below the effective shift target ÷ (present days × ${targetMinutes}) × 100%`,
+        example: '45 minutes below a 480-minute target = 9.4%.',
       },
     },
     {

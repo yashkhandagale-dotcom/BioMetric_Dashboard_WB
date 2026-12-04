@@ -319,7 +319,7 @@ export async function exportPDF(
   const attendanceRate = scheduled > 0 ? (presentCount / scheduled) * 100 : 0;
   const absenteeismRate = scheduled > 0 ? (absentCount / scheduled) * 100 : 0;
 
-  const lateCount = presentRecs.filter(r => getLateMinutes(r, grace, shiftStart) > 0).length;
+  const lateCount = presentRecs.filter(r => getLateMinutes(r) > 0).length;
   const earlyCount = presentRecs.filter(r => getEarlyMinutes(r, grace, shiftEnd) > 0).length;
   const lateRate = presentCount > 0 ? (lateCount / presentCount) * 100 : 0;
   const earlyRate = presentCount > 0 ? (earlyCount / presentCount) * 100 : 0;
@@ -386,7 +386,7 @@ export async function exportPDF(
     { label: 'Attendance', value: `${attendanceRate.toFixed(1)}%`, color: kpiColor('pct-good', attendanceRate), note: 'target 80%+' },
     { label: 'Absenteeism', value: `${absenteeismRate.toFixed(1)}%`, color: kpiColor('pct-bad', absenteeismRate) },
     { label: 'Avg Hours / Day', value: totalEffMins > 0 ? minutesToHHMM(Math.round(totalEffMins / presentWithDur.length)) : '0:00', color: kpiColor('hours', avgHours), note: 'target 8h+' },
-    { label: 'Time Lost to Late/Early', value: minutesToHHMM(totalLostMins), color: kpiColor('pct-bad', productivityLost), note: `${productivityLost.toFixed(0)}% of shift time` },
+    { label: 'Productivity Lost', value: minutesToHHMM(totalLostMins), color: kpiColor('pct-bad', productivityLost), note: `${productivityLost.toFixed(0)}% of shift time` },
   ];
   const cardCols = 5;
   const cardGap = 5;
@@ -425,12 +425,12 @@ export async function exportPDF(
     insights.push(`${mostAbsent.name} had the most days on leave this period (${mostAbsent.absentDays} day${mostAbsent.absentDays === 1 ? '' : 's'}) — worth a check-in.`);
   }
   if (mostLate && mostLate.lateCount > 0) {
-    insights.push(`${mostLate.name} had the most late arrivals (${mostLate.lateCount} day${mostLate.lateCount === 1 ? '' : 's'}).`);
+    insights.push(`${mostLate.name} had the most late days (${mostLate.lateCount} day${mostLate.lateCount === 1 ? '' : 's'}).`);
   }
   insights.push(
     totalLostMins > 0
-      ? `Late arrivals and early exits cost roughly ${(totalLostMins / 60).toFixed(0)} working hours this period (${productivityLost.toFixed(0)}% of scheduled shift time).`
-      : `No meaningful time was lost to late arrivals or early exits this period.`
+      ? `Effective work time fell short by roughly ${(totalLostMins / 60).toFixed(0)} working hours this period (${productivityLost.toFixed(0)}% of scheduled shift time).`
+      : `No effective work time fell below the shift target this period.`
   );
   if (missedPunchRecs.length > 0) {
     insights.push(`${missedPunchRecs.length} day-record${missedPunchRecs.length === 1 ? '' : 's'} were flagged as a missed punch (a swipe in or out wasn't captured). Worth a quick manual check before treating these as absences.`);
@@ -625,12 +625,12 @@ export async function exportPDF(
     const reasons: string[] = [];
     if (e.attendanceRate < 80) reasons.push(`Low attendance (${e.attendanceRate.toFixed(0)}%)`);
     if (e.absentDays >= 3) reasons.push(`${e.absentDays} days on leave`);
-    if (e.lateCount >= 5) reasons.push(`${e.lateCount} late arrivals`);
+    if (e.lateCount >= 5) reasons.push(`${e.lateCount} late days`);
     return reasons.join(', ') || '—';
   }
   function highlightFor(e: NormalizedEmployee): string {
     const bits: string[] = [`${e.attendanceRate.toFixed(0)}% attendance`];
-    if (e.lateCount === 0) bits.push('no late arrivals');
+    if (e.lateCount === 0) bits.push('no late days');
     if (e.avgHours > 0) bits.push(`${e.avgHoursLabel} avg/day`);
     return bits.join(', ');
   }
@@ -658,7 +658,7 @@ export async function exportPDF(
   }
 
   let cy4 = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 12 : cy3 + 40;
-  cy4 = drawSectionHeader(doc, `Needs a Check-in (${atRisk.length})`, 14, cy4, 'Attendance under 80%, 3+ days on leave, or 5+ late arrivals');
+  cy4 = drawSectionHeader(doc, `Needs a Check-in (${atRisk.length})`, 14, cy4, 'Attendance under 80%, 3+ days on leave, or 5+ late days');
   autoTable(doc, {
     startY: cy4 + 5,
     margin: { left: 14, right: 14 },

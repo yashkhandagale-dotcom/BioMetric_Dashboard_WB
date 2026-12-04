@@ -22,7 +22,7 @@ const METRICS: { key: keyof ComparisonKPIs; label: string; suffix: string; highe
   { key: 'attendanceRate', label: 'Attendance %', suffix: '%', higherIsBetter: true },
   { key: 'absenteeismRate', label: 'Absenteeism %', suffix: '%', higherIsBetter: false },
   { key: 'avgHoursPerDay', label: 'Avg Working Hrs/Day', suffix: 'h', higherIsBetter: true },
-  { key: 'lateArrivalRate', label: 'Late Arrival Rate', suffix: '%', higherIsBetter: false },
+  { key: 'lateArrivalRate', label: 'Late Rate', suffix: '%', higherIsBetter: false },
   { key: 'earlyExitRate', label: 'Early Exit Rate', suffix: '%', higherIsBetter: false },
   { key: 'productivityLost', label: 'Productivity Lost %', suffix: '%', higherIsBetter: false },
   // Lower deviation = punches in/out around the same time every day, i.e.

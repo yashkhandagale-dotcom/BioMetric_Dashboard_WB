@@ -34,7 +34,7 @@ function valueColor(metric: string, value: number): string {
     if (value >= 70) return 'text-amber-400';
     return 'text-red-400';
   }
-  if (metric === 'Absenteeism %' || metric === 'Late Arrival Rate' || metric === 'Early Exit Rate' || metric === 'Productivity Lost %') {
+  if (metric === 'Absenteeism %' || metric === 'Late Rate' || metric === 'Early Exit Rate' || metric === 'Productivity Lost %') {
     if (value < 10) return 'text-emerald-400';
     if (value < 25) return 'text-amber-400';
     return 'text-red-400';
@@ -102,7 +102,7 @@ export default function TeamComparisonPanel({
       { label: 'Attendance %', leftVal: leftKPIs.attendanceRate, rightVal: rightKPIs.attendanceRate },
       { label: 'Absenteeism %', leftVal: leftKPIs.absenteeismRate, rightVal: rightKPIs.absenteeismRate },
       { label: 'Avg Hours/Day', leftVal: leftKPIs.avgHoursPerDay, rightVal: rightKPIs.avgHoursPerDay },
-      { label: 'Late Arrival Rate', leftVal: leftKPIs.lateArrivalRate, rightVal: rightKPIs.lateArrivalRate },
+      { label: 'Late Rate', leftVal: leftKPIs.lateArrivalRate, rightVal: rightKPIs.lateArrivalRate },
       { label: 'Early Exit Rate', leftVal: leftKPIs.earlyExitRate, rightVal: rightKPIs.earlyExitRate },
       { label: 'Productivity Lost %', leftVal: leftKPIs.productivityLost, rightVal: rightKPIs.productivityLost },
     ];

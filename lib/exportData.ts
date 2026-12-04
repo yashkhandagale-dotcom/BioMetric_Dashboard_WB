@@ -12,20 +12,6 @@ function buildLeaveLookup(leaveRecords: LeaveRecord[] = []): Map<string, LeaveRe
   return m;
 }
 
-// Spec v1 §1 (Global Rule): Late/Early/Productivity are always derived from
-// raw punch times compared against the configured Shift Start/End + Grace —
-// never the CSV's own lateBy/earlyBy columns, and never a hardcoded 10-min
-// grace or hardcoded 09:30–18:30 window. This file previously kept its own
-// private copy of this math (computeLate/computeEarly/lateMinsFor/
-// earlyMinsFor) that both hardcoded the shift window AND trusted CSV
-// lateBy/earlyBy — that's exactly the kind of duplicated, inconsistent
-// implementation the spec requires removing. Every late/early/productivity
-// number in this export now comes from the same shared functions the live
-// dashboard uses (lib/useDashboardData.ts), threaded with the real
-// Thresholds instead of silent defaults.
-function lateMinsFor(r: AttendanceRecord, t: Thresholds): number {
-  return getLateMinutes(r, t.graceMinutes, t.shiftStartMinutes);
-}
 function earlyMinsFor(r: AttendanceRecord, t: Thresholds): number {
   return getEarlyMinutes(r, t.graceMinutes, t.shiftEndMinutes);
 }
@@ -87,7 +73,7 @@ export async function exportExcel(
   const presentCount = presentRecords.length;
   const absentCount = absentRecords.length;
 
-  const lateRecords = presentRecords.filter(r => lateMinsFor(r, thresholds) > 0);
+  const lateRecords = presentRecords.filter(r => getLateMinutes(r) > 0);
   const earlyRecords = presentRecords.filter(r => earlyMinsFor(r, thresholds) > 0);
   // Spec v1 §3: Productivity Lost = Σ max(0, target - effective) ÷ (present × target).
   // This previously summed late+early minutes instead — a different, incorrect
@@ -121,11 +107,11 @@ export async function exportExcel(
     { Metric: 'Overall Attendance %', Value: scheduled > 0 ? `${((presentCount / scheduled) * 100).toFixed(1)}%` : '—' },
     { Metric: 'Absenteeism %', Value: scheduled > 0 ? `${((absentCount / scheduled) * 100).toFixed(1)}%` : '—' },
     { Metric: 'Avg Working Hours / Day', Value: minutesToHHMM(Math.round(avgWorkingHours * 60)) },
-    { Metric: 'Late Arrival Rate', Value: presentCount > 0 ? `${((lateRecords.length / presentCount) * 100).toFixed(1)}%` : '—' },
+    { Metric: 'Late Rate', Value: presentCount > 0 ? `${((lateRecords.length / presentCount) * 100).toFixed(1)}%` : '—' },
     { Metric: 'Early Exit Rate', Value: presentCount > 0 ? `${((earlyRecords.length / presentCount) * 100).toFixed(1)}%` : '—' },
     { Metric: 'Productivity Lost %', Value: `${productivityLost.toFixed(1)}%` },
     { Metric: 'Shift Timing', Value: `${minsToTimeStr(thresholds.shiftStartMinutes)} – ${minsToTimeStr(thresholds.shiftEndMinutes)} (${target} effective mins, excl. 1h lunch, ${thresholds.graceMinutes}min grace)` },
-    { Metric: 'Total Late Arrivals', Value: lateRecords.length },
+    { Metric: 'Total Late Days', Value: lateRecords.length },
     { Metric: 'Total Early Exits', Value: earlyRecords.length },
     { Metric: 'Total On Leave Days', Value: absentCount },
   ];
@@ -139,12 +125,12 @@ export async function exportExcel(
   for (const emp of summaries) {
     // Recompute counts from raw records so they match our shift policy
     const empPresentRecs = (emp.records || []).filter(r => isPresent(r.status));
-    const lateCount = empPresentRecs.filter(r => lateMinsFor(r, thresholds) > 0).length;
+    const lateCount = empPresentRecs.filter(r => getLateMinutes(r) > 0).length;
     const earlyCount = empPresentRecs.filter(r => earlyMinsFor(r, thresholds) > 0).length;
     const absentDays = emp.absentDays;
 
     const flags: string[] = [];
-    if (lateCount > 5) flags.push('Frequent Late Arrivals');
+    if (lateCount > 5) flags.push('Frequent Late Days');
     if (earlyCount > 5) flags.push('Frequent Early Exits');
     if (absentDays > 4) flags.push('High Absenteeism');
     if ((lateCount + earlyCount) > 8) flags.push('Overall Discipline Concern');
@@ -208,7 +194,7 @@ export async function exportExcel(
           dept.effectiveCount++;
         }
       }
-      if (lateMinsFor(r, thresholds) > 0) dept.lateCount++;
+      if (getLateMinutes(r) > 0) dept.lateCount++;
       if (earlyMinsFor(r, thresholds) > 0) dept.earlyCount++;
     } else if (isAbsent(r.status)) {
       dept.absent++;
@@ -265,12 +251,12 @@ export async function exportExcel(
 
   // ── Sheet 5: Day-wise Detail with Flags ───────────────────────────────────
   const detailRows = records.map(r => {
-    const lateMin = lateMinsFor(r, thresholds);
+    const lateMin = getLateMinutes(r);
     const earlyMin = earlyMinsFor(r, thresholds);
     const leave = leaveLookup.get(`${r.employeeCode}__${r.date}`);
     const flags: string[] = [];
     if (isAbsent(r.status) && !leave) flags.push(UNMARKED_LEAVE_LABEL);
-    if (lateMin > 0) flags.push('Late Arrival');
+    if (lateMin > 0) flags.push('Late');
     if (earlyMin > 0) flags.push('Early Exit');
     if ((!r.outTime || r.outTime === '--' || r.outTime === '') && isPresent(r.status)) flags.push('No Out-Punch');
     const displayStatus = leave
@@ -312,11 +298,11 @@ export function exportCSV(
 ): void {
   const leaveLookup = buildLeaveLookup(leaveRecords);
   const rows = records.map(r => {
-    const lateMin = lateMinsFor(r, thresholds);
+    const lateMin = getLateMinutes(r);
     const earlyMin = earlyMinsFor(r, thresholds);
     const leave = leaveLookup.get(`${r.employeeCode}__${r.date}`);
     const flags: string[] = [];
-    if (lateMin > 0) flags.push('Late Arrival');
+    if (lateMin > 0) flags.push('Late');
     if (earlyMin > 0) flags.push('Early Exit');
     if (isAbsent(r.status) && !leave) flags.push(UNMARKED_LEAVE_LABEL);
     if ((!r.outTime || r.outTime === '--') && isPresent(r.status)) flags.push('No Out-Punch');

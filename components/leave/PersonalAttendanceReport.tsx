@@ -106,7 +106,7 @@ export default function PersonalAttendanceReport() {
       ) : !kpis || recordCount === 0 ? (
         <div className="space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {['Attendance Rate', 'Present Days', 'On Leave', 'Unmarked Absent', 'Late Arrivals', 'Early Exits', 'Productivity Lost', 'Scheduled Days'].map((label) => (
+            {['Attendance Rate', 'Present Days', 'On Leave', 'Unmarked Absent', 'Late Days', 'Early Exits', 'Productivity Lost', 'Scheduled Days'].map((label) => (
               <div key={label} className="bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl p-3">
                 <p className="text-[var(--text-muted)] text-[10px] font-bold uppercase tracking-wider">{label}</p>
                 <p className="text-lg font-bold text-[var(--text-muted)]/50 mt-1">—</p>
@@ -163,7 +163,7 @@ export default function PersonalAttendanceReport() {
                 bg: kpis.absentDays > 0 ? 'bg-rose-500/10 border-rose-500/20' : 'bg-[var(--bg-surface)]/60 border-[var(--border-subtle)]',
               },
               {
-                label: 'Late Arrivals',
+                label: 'Late Days',
                 value: kpis.lateArrivalRate > 0 ? Math.round((kpis.lateArrivalRate / 100) * kpis.presentSampleSize) : 0,
                 sub: kpis.lateArrivalRate > 0 ? `${kpis.lateArrivalRate.toFixed(0)}% of present` : 'None',
                 color: 'text-amber-600 dark:text-amber-300',

@@ -70,7 +70,7 @@ export default function EmployeeModal({ employee, onClose, readOnly = false }: E
               <div className="flex items-start gap-2">
                 <Clock className="w-4 h-4 text-amber-400 mt-0.5 flex-shrink-0" />
                 <div>
-                  <p className="text-[var(--text-muted)] text-xs">Avg Late Arrival</p>
+                  <p className="text-[var(--text-muted)] text-xs">Avg Late</p>
                   <p className="text-[var(--text-primary)] text-sm font-semibold">
                     {(employee.avgLateMinutes ?? 0) > 0
                       ? `avg ${employee.avgLateMinutes} mins late`
@@ -142,7 +142,7 @@ export default function EmployeeModal({ employee, onClose, readOnly = false }: E
 
           {dayWise.length === 0 && (
             <div className="text-center py-2">
-              <p className="text-emerald-400 text-sm font-medium">✓ No late arrivals or early exits this month</p>
+              <p className="text-emerald-400 text-sm font-medium">✓ No late days or early exits this month</p>
             </div>
           )}
 

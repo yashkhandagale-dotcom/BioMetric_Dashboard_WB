@@ -4,8 +4,8 @@ import { X, Clock, LogOut, LogIn, TrendingUp, Zap, AlertTriangle, Info, Tag, Edi
 import { EmployeeSummary, Holiday, LeaveRecord } from '@/lib/types';
 import { getLateMinutes, getEarlyMinutes, isWeeklyOff } from '@/lib/useDashboardData';
 import { DEFAULT_THRESHOLDS } from '@/lib/settings';
-import { durationToMinutes, effectiveMinutes, minutesToHHMM } from '@/lib/parseCSV';
-import { actualMinutes } from '@/lib/hoursCalc';
+import { durationToMinutes, minutesToHHMM } from '@/lib/parseCSV';
+import { actualMinutes, effectiveMinutes } from '@/lib/hoursCalc';
 import { getHolidayName } from '@/lib/holidays';
 import {
   setEmployeeDepartment,
@@ -78,6 +78,9 @@ function getStatusBadge(status: string, isShortDay: boolean | undefined, lateMin
     if (lateMin > 0 && earlyMin > 0) {
       return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-400 border-2 border-red-500/60">Late + Early Exit</span>;
     }
+    if (lateMin > 0) {
+      return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-400">Late</span>;
+    }
     return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 text-emerald-400">Present</span>;
   }
   if (s.includes('absent')) return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-500/20 text-red-400">{UNMARKED_LEAVE_LABEL}</span>;
@@ -86,7 +89,7 @@ function getStatusBadge(status: string, isShortDay: boolean | undefined, lateMin
 }
 
 export default function EmployeePanel({
-employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAULT_THRESHOLDS.graceMinutes,  leaveMap, allDepartments = [], onDepartmentChange, onToast,
+employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAULT_THRESHOLDS.graceMinutes, shiftEndMinutes, leaveMap, allDepartments = [], onDepartmentChange, onToast,
 }: EmployeePanelProps) {
   const [showDeptEditor, setShowDeptEditor] = useState(false);
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
@@ -307,7 +310,7 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                         Actual
                         <InfoTooltip
                           title="Actual Hours"
-                          description="Raw punch duration for the day, lunch included — the out-punch minus the in-punch, unchanged."
+                          description="Recorded duration for the day, including lunch."
                           position="bottom"
                         />
                       </span>
@@ -317,8 +320,7 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                         Effective
                         <InfoTooltip
                           title="Effective Hours"
-                          description="Actual hours minus a 60-minute lunch. Shown as — on days with 60 minutes or less of raw duration, since there isn't enough time recorded to meaningfully subtract a lunch."
-                          formula="Effective = Actual − 60 min lunch (only when Actual > 60 min)"
+                          description="Recorded duration minus the portion of the 1:00–2:00 PM lunch window covered by the punches."
                           position="bottom"
                         />
                       </span>
@@ -329,12 +331,12 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                 <tbody>
                   {records.map((r, i) => {
                     const holidayName = getHolidayName(r.date, holidays);
-                    const lateMin = getLateMinutes(r, graceMinutes);
-                    const earlyMin = getEarlyMinutes(r, graceMinutes);
+                    const leave = leaveMap?.get(`${r.employeeCode}__${r.date}`);
+                    const lateMin = leave && leave.leaveType !== 'half_day' ? 0 : getLateMinutes(r);
+                    const earlyMin = getEarlyMinutes(r, graceMinutes, shiftEndMinutes);
                     const missingOut = (!r.outTime || r.outTime === '--' || r.outTime === '') &&
                       (r.status.toLowerCase().includes('present') || r.status.toLowerCase().includes('missed punch'));
                     const dur = durationToMinutes(r.duration);
-                    const leave = leaveMap?.get(`${r.employeeCode}__${r.date}`);
 
                     if (holidayName) {
                       return (
@@ -345,13 +347,8 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                       );
                     }
 
-                    // Actual = raw duration, lunch included. Effective = lunch
-                    // subtracted (null when there isn't enough duration to
-                    // subtract from). Shared with the rest of the app via
-                    // lib/hoursCalc.ts so this never drifts from the
-                    // Executive/Department Summary export numbers again.
                     const actualMins = actualMinutes(dur);
-                    const effMins = effectiveMinutes(dur);
+                    const effMins = effectiveMinutes(dur, r.outTime, r.inTime);
 
                     const statusLower = r.status.toLowerCase();
                     const isAbsentOrLeaveWithoutPunch = (!!leave || statusLower.includes('absent') || statusLower.includes('weeklyoff')) &&
@@ -359,7 +356,8 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                       (!r.punchRecords || r.punchRecords.trim() === '');
                     const displayIn = isAbsentOrLeaveWithoutPunch ? '—' : (r.inTime || '—');
                     const displayOut = isAbsentOrLeaveWithoutPunch ? '—' : (r.outTime || '—');
-                    const displayDur = isAbsentOrLeaveWithoutPunch ? '—' : (dur > 0 ? minutesToHHMM(effectiveMinutes(dur)) : '—');
+                    const displayActual = isAbsentOrLeaveWithoutPunch || actualMins <= 0 ? '—' : minutesToHHMM(actualMins);
+                    const displayEffective = isAbsentOrLeaveWithoutPunch || effMins === null ? '—' : minutesToHHMM(effMins);
 
                     return (
                       <tr key={i} className={`border-t border-[var(--border)]/50 hover:bg-[var(--bg-elevated)]/30 ${r.isShortDay ? 'bg-orange-900/10' : ''}`}>
@@ -369,11 +367,12 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                         <td className={`px-2 py-2 ${missingOut && !isAbsentOrLeaveWithoutPunch ? 'bg-orange-500/10 border border-orange-500/20 text-orange-400' : 'text-[var(--text-muted)]'}`}>
                           {missingOut && !isAbsentOrLeaveWithoutPunch ? <span title="Missing out-punch — duration may be inaccurate">⚠ —</span> : displayOut}
                         </td>
-                        <td className="px-2 py-2 text-slate-400">{displayDur}</td>
+                        <td className="px-2 py-2 text-slate-400">{displayActual}</td>
+                        <td className="px-2 py-2 text-slate-400">{displayEffective}</td>
                         <td className="px-2 py-2">
                           <div className="flex items-center gap-1 relative">
                             {lateMin > 0 && (
-                              <span className="text-amber-400 flex items-center" title={`${lateMin}m late${r.lateIsEstimated ? ' (estimated — no Late By value in source data)' : ' (from machine)'}`}>
+                              <span className="text-amber-400 flex items-center" title={`${lateMin} min short of 8 effective hours`}>
                                 🕐{r.lateIsEstimated && <Info className="w-2.5 h-2.5 ml-0.5 text-[var(--text-muted)]" />}
                               </span>
                             )}

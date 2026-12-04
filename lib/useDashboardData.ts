@@ -106,16 +106,6 @@ function stdDevMinutes(values: number[]): number | undefined {
   return Math.sqrt(variance);
 }
 
-export function computeLateMinutes(
-  inTime: string,
-  graceMinutes: number = 10,
-  shiftStart: number = SHIFT_START_MINUTES
-): number {
-  const inMins = timeStringToMinutes(inTime);
-  if (inMins < 0) return 0;
-  return Math.max(0, inMins - shiftStart - graceMinutes);
-}
-
 export function computeEarlyMinutes(
   outTime: string,
   graceMinutes: number = 10,
@@ -126,19 +116,11 @@ export function computeEarlyMinutes(
   return Math.max(0, shiftEnd - graceMinutes - outMins);
 }
 
-// Spec v1 §1 (Global Rule): Late/Early are ALWAYS derived from the raw punch
-// time (inTime/outTime) compared against Shift Start/End + Grace. The CSV's
-// own lateBy/earlyBy columns are never used for calculation, anywhere, for
-// any card or chart — the biometric system's own shift-start assumption may
-// not match the configured policy, so trusting it silently under-reports
-// lateness. r.lateBy/r.earlyBy are display-only (e.g. in exports' "as
-// reported by device" column) and must never feed a calculation.
-export function getLateMinutes(
-  r: AttendanceRecord,
-  graceMinutes: number,
-  shiftStart: number = SHIFT_START_MINUTES
-): number {
-  return computeLateMinutes(r.inTime, graceMinutes, shiftStart);
+// Late measures the shortfall against eight effective work hours.
+export function getLateMinutes(r: AttendanceRecord): number {
+  if (!isPresent(r.status) || r.isShortDay || isMissedPunchOut(r.status)) return 0;
+  const worked = effectiveMinutes(durationToMinutes(r.duration), r.outTime, r.inTime);
+  return worked === null ? 0 : Math.max(0, SHIFT_MINUTES - worked);
 }
 
 export function getEarlyMinutes(
@@ -338,7 +320,7 @@ export function computeEmployeeKPIs(
   );
   const avgHoursPerDay = presentWithDuration.length > 0 ? totalEffectiveMins / presentWithDuration.length / 60 : 0;
 
-  const lateRecords = presentRecords.filter((r) => getLateMinutes(r, grace, shiftStart) > 0);
+  const lateRecords = presentRecords.filter((r) => getLateMinutes(r) > 0);
   const earlyRecords = presentRecords.filter((r) => getEarlyMinutes(r, grace, shiftEnd) > 0);
   const lateArrivalRate = presentRecords.length > 0 ? (lateRecords.length / presentRecords.length) * 100 : 0;
   const earlyExitRate = presentRecords.length > 0 ? (earlyRecords.length / presentRecords.length) * 100 : 0;
@@ -461,7 +443,7 @@ export function useDashboardData(
           presentWithDurationCount++;
         }
 
-        if (getLateMinutes(r, grace, shiftStart) > 0) lateCount++;
+        if (getLateMinutes(r) > 0) lateCount++;
         if (getEarlyMinutes(r, grace, shiftEnd) > 0) earlyExitCount++;
         totalLostMins += computeProductivityLostMinutes(r, shiftStart, shiftEnd);
       } else if (isAbsent(r.status)) {
@@ -571,7 +553,7 @@ export function useDashboardData(
           const mins = durationToMinutes(r.duration);
           // store effective minutes (lunch deducted only for 13:00–14:00 overlap)
           emp.totalMinutes += effectiveMinutes(mins, r.outTime, r.inTime) ?? 0;
-          if (getLateMinutes(r, grace, shiftStart) > 0) emp.lateCount++;
+          if (getLateMinutes(r) > 0) emp.lateCount++;
           if (getEarlyMinutes(r, grace, shiftEnd) > 0) emp.earlyExitCount++;
         } else if (isAbsent(r.status)) {
           emp.unmarkedAbsentDays = (emp.unmarkedAbsentDays || 0) + 1;
@@ -618,7 +600,7 @@ export function useDashboardData(
       const hoursPct = targetMins > 0 ? (avgMins / targetMins) * 100 : 0;
       emp.worstStatus = colorStatus(hoursPct, thresholds.avgHoursPctGreen, thresholds.avgHoursPctAmber);
 
-      const lateMinsArr = presentRecs.map(r => getLateMinutes(r, grace, shiftStart)).filter(m => m > 0);
+      const lateMinsArr = presentRecs.map(r => getLateMinutes(r)).filter(m => m > 0);
       emp.avgLateMinutes = lateMinsArr.length > 0
         ? Math.round(lateMinsArr.reduce((a, b) => a + b, 0) / lateMinsArr.length) : 0;
 
@@ -640,7 +622,7 @@ export function useDashboardData(
           date: r.date,
           inTime: r.inTime,
           outTime: r.outTime,
-          lateMinutes: getLateMinutes(r, grace, shiftStart),
+          lateMinutes: getLateMinutes(r),
           earlyMinutes: getEarlyMinutes(r, grace, shiftEnd),
         }))
         .filter(d => d.lateMinutes > 0 || d.earlyMinutes > 0)
@@ -673,7 +655,7 @@ export function useDashboardData(
         d.shortDay++;
       } else if (isPresent(r.status)) {
         d.present++;
-        if (getLateMinutes(r, grace, shiftStart) > 0) d.late++;
+        if (getLateMinutes(r) > 0) d.late++;
         if (getEarlyMinutes(r, grace, shiftEnd) > 0) d.earlyExit++;
         d.lostMins += computeProductivityLostMinutes(r, shiftStart, shiftEnd);
       } else if (isAbsent(r.status)) {
@@ -798,7 +780,7 @@ export function useDashboardData(
         // on approved leave
       } else if (isPresent(r.status) && !r.isShortDay) {
         d.present++;
-        if (getLateMinutes(r, grace, shiftStart) > 0) d.late++;
+        if (getLateMinutes(r) > 0) d.late++;
         if (getEarlyMinutes(r, grace, shiftEnd) > 0) d.early++;
         d.lostMins += computeProductivityLostMinutes(r, shiftStart, shiftEnd);
       } else if (isAbsent(r.status)) {

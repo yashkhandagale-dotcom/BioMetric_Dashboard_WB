@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import { AttendanceRecord, ColumnMapping } from './types';
+import { isWeekend } from './workingDaysCalculator';
 
 export interface ParseResult {
   records: AttendanceRecord[];
@@ -28,10 +29,10 @@ function timeToMinutes(timeStr: string): number {
 }
 
 function countPunches(punchRecords?: string): number {
-  if (!punchRecords || punchRecords.trim() === '') return 1;
+  if (!punchRecords || punchRecords.trim() === '') return 0;
   // Count comma-separated entries, pairs of in/out = punchCount
   const parts = punchRecords.split(',').map(p => p.trim()).filter(Boolean);
-  return Math.max(1, Math.ceil(parts.length / 2));
+  return Math.ceil(parts.length / 2);
 }
 
 // Row dates come straight from the biometric export's CSV column with no
@@ -113,13 +114,34 @@ export function isPunchTimeValid(timeStr: string): boolean {
   return true;
 }
 
+export function isPunchlessWeekend(
+  record: Pick<AttendanceRecord, 'date' | 'status' | 'inTime' | 'outTime' | 'duration' | 'punchCount' | 'punchRecords'>
+): boolean {
+  // Older imports stored 1 even when the punch log was empty.
+  if (!isWeekend(record.date) || (record.punchCount ?? 0) > 1 || countPunches(record.punchRecords) ||
+      durationToMinutes(record.duration) > 0) return false;
+
+  const status = record.status.toLowerCase();
+  if (/missed punch|no outpunch|no punch out/.test(status)) return false;
+
+  // Absent and off rows can carry auto-filled shift times from the device.
+  if (status.includes('absent') || status.includes('weeklyoff')) return true;
+  return !isPunchTimeValid(record.inTime) && !isPunchTimeValid(record.outTime);
+}
+
 function normalizeStatus(
   statusStr: string,
   inTimeStr: string,
   outTimeStr: string,
   dateStr: string,
-  punchCount: number
+  punchCount: number,
+  duration: string,
+  punchRecords: string
 ): string {
+  if (isPunchlessWeekend({ date: dateStr, status: statusStr, inTime: inTimeStr, outTime: outTimeStr, punchCount, duration, punchRecords })) {
+    return 'WeeklyOff';
+  }
+
   const hasInPunch = isPunchTimeValid(inTimeStr);
   const hasOutPunch = isPunchTimeValid(outTimeStr);
 
@@ -136,20 +158,6 @@ function normalizeStatus(
   // If no punches at all → determine status
   if (!hasInPunch && !hasOutPunch) {
     const statusLower = statusStr.toLowerCase();
-    
-    // Check if it's a weekend (Saturday=6, Sunday=0)
-    try {
-      const date = new Date(dateStr);
-      const dayOfWeek = date.getDay();
-      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-      
-      // If it's a weekend with no punches and marked as Weekly Off → keep it
-      if (isWeekend && statusLower.includes('weeklyoff')) {
-        return statusStr; // keep as is
-      }
-    } catch (e) {
-      // If date parsing fails, continue with normal logic
-    }
     
     // If marked absent → keep as is
     if (statusLower.includes('absent')) return statusStr;
@@ -230,7 +238,7 @@ export function parseCSVWithMapping(
           // Normalize status based on punch presence:
           // - If punch in exists but no punch out → "Missed Punch Out"
           // - If no punches at all → "Absent"
-          statusStr = normalizeStatus(statusStr, inTimeStr, outTimeStr, date, punchCount);
+          statusStr = normalizeStatus(statusStr, inTimeStr, outTimeStr, date, punchCount, durationStr, punchRecordsRaw);
 
           // Short day: present but duration <= configured Short Day threshold
           // (Settings -> Other Thresholds -> Short Day threshold). Previously

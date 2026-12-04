@@ -29,8 +29,8 @@ const THRESHOLD_FIELDS: { key: keyof Thresholds; label: string; group: string }[
   // { key: 'absenteeismRateAmber', label: 'Absenteeism Rate — Amber <', group: 'Absenteeism Rate (%)' },
   { key: 'avgHoursPctGreen', label: 'Avg Hours % — Green ≥', group: 'Avg Hours (% of 8h)' },
   { key: 'avgHoursPctAmber', label: 'Avg Hours % — Amber ≥', group: 'Avg Hours (% of 8h)' },
-  { key: 'lateRateGreen', label: 'Late Arrival Rate — Green <', group: 'Late Arrival Rate (%)' },
-  { key: 'lateRateAmber', label: 'Late Arrival Rate — Amber <', group: 'Late Arrival Rate (%)' },
+  { key: 'lateRateGreen', label: 'Late Rate — Green <', group: 'Late Rate (%)' },
+  { key: 'lateRateAmber', label: 'Late Rate — Amber <', group: 'Late Rate (%)' },
   { key: 'earlyRateGreen', label: 'Early Exit Rate — Green <', group: 'Early Exit Rate (%)' },
   { key: 'earlyRateAmber', label: 'Early Exit Rate — Amber <', group: 'Early Exit Rate (%)' },
   { key: 'productivityLostGreen', label: 'Productivity Lost — Green <', group: 'Productivity Lost (%)' },
@@ -163,7 +163,7 @@ export default function SettingsPanel({ onClose, thresholds, onSaveThresholds, r
               {/* Shift Window — time-picker instead of raw number */}
               <div>
                 <h4 className="text-[var(--text-muted)] text-xs font-semibold uppercase tracking-wide mb-2">Shift Window</h4>
-                <p className="text-[var(--text-muted)] text-[11px] mb-2">Used to compute Late Arrival and Early Exit rates. If your CSV already has lateBy/earlyBy columns the system prefers those; this only applies when falling back to raw punch times.</p>
+                <p className="text-[var(--text-muted)] text-[11px] mb-2">Grace applies to the early-exit cutoff. Late days are based on the shortfall from 8 effective work hours.</p>
                 <div className="space-y-2">
                   {(['shiftStartMinutes', 'shiftEndMinutes'] as const).map((key) => (
                     <div key={key} className="flex items-center justify-between gap-3 bg-[var(--bg-elevated)]/60 rounded-lg px-3 py-2">

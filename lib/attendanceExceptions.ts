@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { durationToMinutes, isPunchTimeValid } from './parseCSV';
+import { durationToMinutes, isPunchlessWeekend, isPunchTimeValid } from './parseCSV';
 import { isAbsent, isPresent, isWeeklyOff, isMissedPunchOut } from './useDashboardData';
 import { getPredefinedHolidays } from './predefinedHolidays';
 
@@ -116,6 +116,7 @@ type EmployeeRow = {
 };
 
 type AttendanceRow = {
+  punch_records?: string | null;
   employee_code: string;
   date?: string;
   office_code: string;
@@ -167,6 +168,16 @@ function classifyEmployeeDay(
 ): { kind: 'absent'; row: AbsenteeCandidate } | { kind: 'half_day'; row: HalfDayCandidate } | null {
   if (!rec) return null; // no punch data uploaded for this date yet — nothing to act on
   if (isWeeklyOff(rec.status ?? '')) return null;
+
+  if (isPunchlessWeekend({
+    date,
+    status: rec.status ?? '',
+    inTime: rec.in_time ?? '',
+    outTime: rec.out_time ?? '',
+    duration: rec.duration ?? '',
+    punchCount: rec.punch_count ?? undefined,
+    punchRecords: rec.punch_records ?? undefined,
+  })) return null;
 
   const workedMinutes = durationToMinutes(rec.duration ?? '');
 
@@ -328,7 +339,7 @@ export async function getAttendanceExceptions(
     ),
     supabase
       .from('attendance_records')
-      .select('employee_code, office_code, in_time, out_time, duration, status, punch_count')
+      .select('employee_code, office_code, in_time, out_time, duration, status, punch_count, punch_records')
       .eq('date', date),
     supabase
       .from('leave_requests')
@@ -469,7 +480,7 @@ export async function getAttendanceExceptionsRange(
     selectAllRows<Required<AttendanceRow>>((from, to) =>
       supabase
         .from('attendance_records')
-        .select('employee_code, date, office_code, in_time, out_time, duration, status, punch_count')
+        .select('employee_code, date, office_code, in_time, out_time, duration, status, punch_count, punch_records')
         .gte('date', startDate)
         .lte('date', endDate)
         .range(from, to)

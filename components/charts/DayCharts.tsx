@@ -27,7 +27,7 @@ function EmployeeAttendanceRow({
   shiftStartMinutes?: number;
   shiftEndMinutes?: number;
 }) {
-  const lateM = getLateMinutes(r, graceMinutes, shiftStartMinutes);
+  const lateM = getLateMinutes(r);
   const earlyM = getEarlyMinutes(r, graceMinutes, shiftEndMinutes);
   const lostM = computeProductivityLostMinutes(r, shiftStartMinutes, shiftEndMinutes);
   return (
@@ -154,9 +154,9 @@ export function DayDeptAttendanceChart({
   );
 }
 
-// ── Late Arrivals Today ───────────────────────────────────────────────────────
+// ── Late Days Today ───────────────────────────────────────────────────────
 export function DayDeptLateChart({
-  data, onDeptClick, allRecords, graceMinutes = 10, shiftStartMinutes, shiftEndMinutes,
+  data, onDeptClick, allRecords,
   date, onPrevDay, onNextDay, canGoPrev, canGoNext,
 }: {
   data: DayDeptSnapshot[];
@@ -173,7 +173,7 @@ export function DayDeptLateChart({
 
   if (activeDept && allRecords) {
     const lateRecords = allRecords.filter(r =>
-      r.department === activeDept && isPresent(r.status) && !r.isShortDay && getLateMinutes(r, graceMinutes, shiftStartMinutes) > 0
+      r.department === activeDept && isPresent(r.status) && !r.isShortDay && getLateMinutes(r) > 0
     );
     return (
       <div className="bg-[var(--bg-elevated)] rounded-xl border border-[var(--border)] p-4 min-h-[260px]">
@@ -183,22 +183,22 @@ export function DayDeptLateChart({
               <ArrowLeft className="w-3.5 h-3.5" /> Back
             </button>
           )}
-          <h3 className="text-[var(--text-primary)] font-semibold text-sm">{activeDept} — Late Arrivals</h3>
+          <h3 className="text-[var(--text-primary)] font-semibold text-sm">{activeDept} — Late Days</h3>
           <div className="ml-auto flex items-center gap-2">
             <span className="text-[var(--text-muted)] text-xs">{lateRecords.length} late</span>
             <DayNav date={date} onPrevDay={onPrevDay} onNextDay={onNextDay} canGoPrev={canGoPrev} canGoNext={canGoNext} />
           </div>
         </div>
         {lateRecords.length === 0
-          ? <div className="h-40 flex items-center justify-center text-[var(--text-muted)] text-sm">No late arrivals in this team today 🎉</div>
+          ? <div className="h-40 flex items-center justify-center text-[var(--text-muted)] text-sm">No late days in this team today 🎉</div>
           : (
             <div className="scroll-thin space-y-1 max-h-[240px] overflow-y-auto">
-              {[...lateRecords].sort((a, b) => getLateMinutes(b, graceMinutes, shiftStartMinutes) - getLateMinutes(a, graceMinutes, shiftStartMinutes)).map(r => (
+              {[...lateRecords].sort((a, b) => getLateMinutes(b) - getLateMinutes(a)).map(r => (
                 <div key={r.employeeCode} className="flex items-center justify-between py-2 px-3 rounded-lg bg-amber-500/10">
                   <span className="text-[var(--text-primary)] text-xs font-medium truncate max-w-[140px]">{r.employeeName || r.employeeCode}</span>
                   <div className="flex items-center gap-2 text-xs">
                     <span className="text-[var(--text-muted)] font-mono">{r.inTime}</span>
-                    <span className="bg-amber-500/20 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded text-[10px]">+{getLateMinutes(r, graceMinutes, shiftStartMinutes)}m late</span>
+                    <span className="bg-amber-500/20 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded text-[10px]">+{getLateMinutes(r)}m late</span>
                   </div>
                 </div>
               ))}
@@ -213,14 +213,14 @@ export function DayDeptLateChart({
     <div className="bg-[var(--bg-elevated)] rounded-xl border border-[var(--border)] p-4 min-h-[260px]">
       <div className="flex items-start justify-between mb-1">
         <div>
-          <h3 className="text-[var(--text-primary)] font-semibold text-sm">Dept Late Arrivals Today</h3>
+          <h3 className="text-[var(--text-primary)] font-semibold text-sm">Dept Late Days Today</h3>
           <p className="text-[var(--text-muted)] text-xs mt-0.5 mb-3">Click a bar to see late employees in that team</p>
         </div>
         <DayNav date={date} onPrevDay={onPrevDay} onNextDay={onNextDay} canGoPrev={canGoPrev} canGoNext={canGoNext} />
-        <InfoTooltip title="Dept Late Arrivals Today" description="Count of employees per department who punched in after shift start + grace period today." />
+        <InfoTooltip title="Dept Late Days Today" description="Count of employees per department who completed fewer than 8 effective work hours today." />
       </div>
       {sorted.length === 0
-        ? <div className="h-40 flex items-center justify-center text-[var(--text-muted)] text-sm">No late arrivals today 🎉</div>
+        ? <div className="h-40 flex items-center justify-center text-[var(--text-muted)] text-sm">No late days today 🎉</div>
         : (
           <ResponsiveContainer width="100%" height={Math.max(180, sorted.length * 40)}>
             <BarChart data={sorted} layout="vertical" margin={{ top: 4, right: 36, left: 4, bottom: 4 }}

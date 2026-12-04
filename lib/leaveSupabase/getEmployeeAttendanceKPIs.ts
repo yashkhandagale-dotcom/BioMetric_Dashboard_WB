@@ -1,4 +1,5 @@
 ﻿import type { SupabaseClient } from '@supabase/supabase-js';
+import { isPunchlessWeekend } from '../parseCSV';
 import { computeEmployeeKPIs, type ComparisonKPIs } from '../useDashboardData';
 import { getPredefinedHolidays } from '../predefinedHolidays';
 import { selectAllRows } from '../attendanceExceptions';
@@ -46,6 +47,7 @@ export interface EmployeeAttendanceKPIs extends ComparisonKPIs {
 }
 
 type AttendanceRow = {
+  punch_records?: string | null;
   date: string;
   employee_code: string;
   office_code: string;
@@ -93,7 +95,7 @@ export async function getEmployeeAttendanceKPIs(
       selectAllRows<AttendanceRow>((from, to) =>
         supabase
           .from('attendance_records')
-          .select('date, employee_code, office_code, in_time, out_time, duration, status, punch_count')
+          .select('date, employee_code, office_code, in_time, out_time, duration, status, punch_count, punch_records')
           .eq('employee_code', employee.employee_code)
           .gte('date', startDate)
           .lte('date', endDate)
@@ -132,7 +134,11 @@ export async function getEmployeeAttendanceKPIs(
     duration: r.duration ?? '0:00',
     officeCode: r.office_code,
     punchCount: r.punch_count ?? undefined,
+    punchRecords: r.punch_records ?? undefined,
   }));
+  for (const record of records) {
+    if (isPunchlessWeekend(record)) record.status = 'WeeklyOff';
+  }
 
   // Expand each approved leave_requests row into one LeaveRecord per
   // calendar day it covers (clamped to the requested window) — mirrors

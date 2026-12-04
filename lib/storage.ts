@@ -1,7 +1,7 @@
 import { AttendanceRecord, ColumnMapping, UploadedMonth } from './types';
 import { applyEmployeeDirectory, ensureEmployeesFromAttendance, isEmployeeDeleted } from './employeeStore';
 import { createClient } from './supabase/client';
-import { normalizeDate } from './parseCSV';
+import { durationToMinutes, isPunchlessWeekend, normalizeDate } from './parseCSV';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // This file used to be pure localStorage. It's now backed by Supabase,
@@ -151,32 +151,36 @@ function toDbRow(monthKey: string, r: AttendanceRecord) {
 
 function fromDbRow(row: Record<string, unknown>): AttendanceRecord {
   const status = (row.status as string) ?? '';
+  const date = normalizeDate((row.date as string) ?? '');
+  const rawDuration = (row.duration as string) ?? '0:00';
   const punchRecords = (row.punch_records as string) ?? undefined;
   const punchCount = (row.punch_count as number) ?? undefined;
 
   // Guard against ghost shift timings on absent / weekly-off rows with zero punch activity
   const isAbsentNoPunch = (status.toLowerCase().includes('absent') || status.toLowerCase().includes('weeklyoff')) &&
+    durationToMinutes(rawDuration) <= 0 &&
     (!punchCount || punchCount === 0) &&
     (!punchRecords || punchRecords.trim() === '');
   const inTime = isAbsentNoPunch ? '' : ((row.in_time as string) ?? '');
   const outTime = isAbsentNoPunch ? '' : ((row.out_time as string) ?? '');
-  const duration = isAbsentNoPunch ? '0:00' : ((row.duration as string) ?? '0:00');
+  const duration = isAbsentNoPunch ? '0:00' : rawDuration;
+  const weeklyOff = isPunchlessWeekend({ date, status, inTime, outTime, duration, punchCount, punchRecords });
 
   return {
-    date: normalizeDate((row.date as string) ?? ''),
+    date,
     employeeCode: row.employee_code as string,
     employeeName: row.employee_name as string,
     department: row.department as string,
-    inTime,
-    outTime,
-    status,
+    inTime: weeklyOff ? '' : inTime,
+    outTime: weeklyOff ? '' : outTime,
+    status: weeklyOff ? 'WeeklyOff' : status,
     punchRecords,
     lateBy: (row.late_by as string) ?? '0:00',
     earlyBy: (row.early_by as string) ?? '0:00',
     overtime: (row.overtime as string) ?? undefined,
     duration,
     officeCode: row.office_code as string,
-    punchCount,
+    punchCount: weeklyOff ? 0 : punchCount,
     isShortDay: (row.is_short_day as boolean) ?? undefined,
     extraFields: (row.extra_fields as Record<string, string>) ?? undefined,
     lateIsEstimated: (row.late_is_estimated as boolean) ?? undefined,

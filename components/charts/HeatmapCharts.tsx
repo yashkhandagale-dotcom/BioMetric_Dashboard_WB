@@ -1,7 +1,6 @@
 'use client';
 import { useState, useMemo, useEffect } from 'react';
 import { AttendanceRecord, LeaveRecord } from '@/lib/types';
-import { computeLateMinutes, computeEarlyMinutes, getLateMinutes, getEarlyMinutes, computeProductivityLostMinutes } from '@/lib/useDashboardData';
 import { minutesToHHMM } from '@/lib/parseCSV';
 import { leaveLabelFor, UNMARKED_LEAVE_LABEL } from '@/lib/leaveLabels';
 import InfoTooltip from '../InfoTooltip';
@@ -18,7 +17,7 @@ function leaveKey(employeeCode: string, date: string): string {
 
 // ── Per-Employee Heatmap ──────────────────────────────────────────────────────
 export function PersonalHeatmap({
-  records, graceMinutes = 10, shiftStartMinutes, shiftEndMinutes, leaveMap,
+  records, graceMinutes = 10, shiftEndMinutes, leaveMap,
 }: {
   records: AttendanceRecord[];
   graceMinutes?: number;
@@ -36,7 +35,7 @@ export function PersonalHeatmap({
       <div className="flex flex-wrap gap-0.5">
         {sorted.map((r) => {
           const leave = leaveMap?.get(leaveKey(r.employeeCode, r.date));
-          const status = getCellStatus(r, graceMinutes, shiftStartMinutes, shiftEndMinutes, leave);
+          const status = getCellStatus(r, graceMinutes, shiftEndMinutes, leave);
           const color = STATUS_COLORS_CELL[status] || '#334155';
           return (
             <div
@@ -81,7 +80,7 @@ export function PersonalHeatmap({
 
 // ── Full Attendance Heatmap (multi-employee) ──────────────────────────────────
 export function AttendanceHeatmap({
-  records, onCellClick, graceMinutes = 10, shiftStartMinutes, shiftEndMinutes, leaveMap,
+  records, onCellClick, graceMinutes = 10, shiftEndMinutes, leaveMap,
 }: {
   records: AttendanceRecord[];
   onCellClick?: (emp: string, date: string) => void;
@@ -140,7 +139,7 @@ export function AttendanceHeatmap({
     for (const r of records) {
       const monthKey = r.date.slice(0, 7);
       const leave = leaveMap?.get(leaveKey(r.employeeCode, r.date));
-      const status = getCellStatus(r, graceMinutes, shiftStartMinutes, shiftEndMinutes, leave);
+      const status = getCellStatus(r, graceMinutes, shiftEndMinutes, leave);
       if (status === 'weeklyoff' || status === 'holiday') continue;
       const key = `${r.employeeCode}_${monthKey}`;
       const entry = map.get(key) ?? { present: 0, eligible: 0 };
@@ -149,7 +148,7 @@ export function AttendanceHeatmap({
       map.set(key, entry);
     }
     return map;
-  }, [records, leaveMap, graceMinutes, shiftStartMinutes, shiftEndMinutes]);
+  }, [records, leaveMap, graceMinutes, shiftEndMinutes]);
 
   const monthPct = (code: string, monthKey: string): number | null => {
     const e = monthlyStats.get(`${code}_${monthKey}`);
@@ -182,7 +181,7 @@ export function AttendanceHeatmap({
       for (const date of visibleDates) {
         const r = cellMap.get(`${emp.code}_${date}`);
         const leave = r ? leaveMap?.get(leaveKey(r.employeeCode, r.date)) : undefined;
-        const status = r ? getCellStatus(r, graceMinutes, shiftStartMinutes, shiftEndMinutes, leave) : 'absent';
+        const status = r ? getCellStatus(r, graceMinutes, shiftEndMinutes, leave) : 'absent';
         if (status === 'absent') absences++;
       }
       return { ...emp, absences, avgPct: 0 };
@@ -191,7 +190,7 @@ export function AttendanceHeatmap({
       ? withAbsences.sort((a, b) => a.name.localeCompare(b.name))
       : withAbsences.sort((a, b) => b.absences - a.absences || a.name.localeCompare(b.name));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employees, visibleDates, cellMap, leaveMap, graceMinutes, shiftStartMinutes, shiftEndMinutes, heatmapSort, viewMode, monthGroups, monthlyStats]);
+  }, [employees, visibleDates, cellMap, leaveMap, graceMinutes, shiftEndMinutes, heatmapSort, viewMode, monthGroups, monthlyStats]);
 
   const heatmapLayout = useEntityChartLayout(sortedEmployees, { getLabel: (e) => e.name, rowHeight: viewMode === 'month' ? 32 : 22 });
 
@@ -325,7 +324,7 @@ export function AttendanceHeatmap({
                   {visibleDates.map(date => {
                     const r = cellMap.get(`${emp.code}_${date}`);
                     const leave = r ? leaveMap?.get(leaveKey(r.employeeCode, r.date)) : undefined;
-                    const status = r ? getCellStatus(r, graceMinutes, shiftStartMinutes, shiftEndMinutes, leave) : 'absent';
+                    const status = r ? getCellStatus(r, graceMinutes, shiftEndMinutes, leave) : 'absent';
                     const color = STATUS_COLORS_CELL[status] || '#334155';
                     return (
                       <div

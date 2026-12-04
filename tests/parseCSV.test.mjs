@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeDate, isPunchTimeValid } from '../lib/parseCSV.ts';
+import { normalizeDate, isPunchTimeValid, isPunchlessWeekend } from '../lib/parseCSV.ts';
 
 test('normalizeDate converts diverse date formats to strict YYYY-MM-DD', () => {
   // Already ISO
@@ -40,3 +40,14 @@ test('isPunchTimeValid distinguishes valid punches from empty/placeholder entrie
   assert.equal(isPunchTimeValid('   '), false);
 });
 
+
+test('punchless weekends are weekly off even for legacy absent records', () => {
+  const record = { date: '2026-11-07', status: 'Absent', inTime: '', outTime: '', duration: '0:00' };
+  assert.equal(isPunchlessWeekend(record), true);
+  assert.equal(isPunchlessWeekend({ ...record, date: '2026-11-08', inTime: '9:30', outTime: '18:30', punchCount: 1 }), true);
+  assert.equal(isPunchlessWeekend({ ...record, date: '2026-11-09' }), false);
+  assert.equal(isPunchlessWeekend({ ...record, status: 'Present', inTime: '9:30' }), false);
+  assert.equal(isPunchlessWeekend({ ...record, status: 'Missed Punch Out', inTime: '9:30' }), false);
+  assert.equal(isPunchlessWeekend({ ...record, punchRecords: '9:30,18:30' }), false);
+  assert.equal(isPunchlessWeekend({ ...record, duration: '8:00' }), false);
+});
