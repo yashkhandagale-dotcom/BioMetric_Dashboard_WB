@@ -23,6 +23,7 @@ import {
   X,
   Check,
   CalendarCheck,
+  Settings2,
 } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { exportRowsAsExcel, exportRowsAsCSV } from '@/lib/exportData';
@@ -130,6 +131,8 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+const EXPORT_EXCLUSIONS_KEY = 'payable-days-export-exclusions';
+
 export default function PayableDaysReportPage() {
   const now = new Date();
   const currentYear = now.getUTCFullYear();
@@ -143,6 +146,20 @@ export default function PayableDaysReportPage() {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [reportData, setReportData] = useState<ReportData | null>(null);
+  const [exportExclusions, setExportExclusions] = useState<string[]>([]);
+  const [draftExclusions, setDraftExclusions] = useState<string[] | null>(null);
+  const [exportSettingsError, setExportSettingsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(EXPORT_EXCLUSIONS_KEY) ?? '[]');
+      if (Array.isArray(saved)) {
+        setExportExclusions(saved.filter((id): id is string => typeof id === 'string'));
+      }
+    } catch {
+      setExportSettingsError('Saved export exclusions could not be loaded.');
+    }
+  }, []);
 
   // Filters for generated data
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -315,13 +332,28 @@ export default function PayableDaysReportPage() {
     }
   }
 
+  const exportEmployees = filteredEmployees.filter((emp) => !exportExclusions.includes(emp.employeeId));
+  const excludedExportCount = filteredEmployees.length - exportEmployees.length;
+
+  function saveExportSettings() {
+    if (draftExclusions === null) return;
+    try {
+      localStorage.setItem(EXPORT_EXCLUSIONS_KEY, JSON.stringify(draftExclusions));
+      setExportExclusions(draftExclusions);
+      setDraftExclusions(null);
+      setExportSettingsError(null);
+    } catch {
+      setExportSettingsError('Export settings could not be saved in this browser.');
+    }
+  }
+
   async function handleExportExcel() {
-    if (!reportData || filteredEmployees.length === 0) return;
+    if (!reportData || exportEmployees.length === 0) return;
     if (reportData.hasAttendance === false) {
       alert('Download Blocked: Biometric attendance has not been uploaded for this month. Please upload attendance first.');
       return;
     }
-    const exportRows = filteredEmployees.map((emp) => ({
+    const exportRows = exportEmployees.map((emp) => ({
       'Employee Code': emp.employeeCode,
       'Name': emp.name,
       'Department': emp.department,
@@ -342,12 +374,12 @@ export default function PayableDaysReportPage() {
   }
 
   function handleExportCSV() {
-    if (!reportData || filteredEmployees.length === 0) return;
+    if (!reportData || exportEmployees.length === 0) return;
     if (reportData.hasAttendance === false) {
       alert('Download Blocked: Biometric attendance has not been uploaded for this month. Please upload attendance first.');
       return;
     }
-    const exportRows = filteredEmployees.map((emp) => ({
+    const exportRows = exportEmployees.map((emp) => ({
       'Employee Code': emp.employeeCode,
       'Name': emp.name,
       'Department': emp.department,
@@ -393,8 +425,18 @@ export default function PayableDaysReportPage() {
             </button>
             <button
               type="button"
+              onClick={() => setDraftExclusions(draftExclusions === null ? exportExclusions : null)}
+              disabled={!reportData}
+              aria-expanded={draftExclusions !== null}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs font-semibold disabled:opacity-40"
+            >
+              <Settings2 size={15} />
+              Export Settings{excludedExportCount > 0 ? ` (${excludedExportCount} excluded)` : ''}
+            </button>
+            <button
+              type="button"
               onClick={handleExportExcel}
-              disabled={!reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={!reportData || exportEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download formatted Excel sheet'}
             >
@@ -404,7 +446,7 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={handleExportCSV}
-              disabled={!reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={!reportData || exportEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download CSV'}
             >
@@ -414,6 +456,40 @@ export default function PayableDaysReportPage() {
           </div>
         }
       />
+
+      {exportSettingsError && <p role="alert" className="text-sm text-rose-600">{exportSettingsError}</p>}
+      {draftExclusions !== null && reportData && (
+        <section className="space-y-3 rounded-2xl border border-[var(--border)] p-5">
+          <h2 className="text-sm font-semibold">Exclude employees from downloads</h2>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Checked employees are excluded from Excel and CSV. Settings are saved in this browser.
+          </p>
+          <div className="max-h-64 overflow-y-auto rounded-lg border border-[var(--border)]">
+            {[...reportData.employees].sort((a, b) => a.name.localeCompare(b.name)).map((emp) => (
+              <label key={emp.employeeId} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={draftExclusions.includes(emp.employeeId)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setDraftExclusions((current) => current === null ? null : checked
+                      ? [...current, emp.employeeId]
+                      : current.filter((id) => id !== emp.employeeId));
+                  }}
+                />
+                <span>{emp.name} ({emp.employeeCode})</span>
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={saveExportSettings} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">
+              Save exclusions
+            </button>
+            <button type="button" onClick={() => setDraftExclusions([])} className="px-2 py-2 text-sm">Clear all</button>
+            <button type="button" onClick={() => setDraftExclusions(null)} className="px-2 py-2 text-sm">Cancel</button>
+          </div>
+        </section>
+      )}
 
       {/* Control Card */}
       <div
