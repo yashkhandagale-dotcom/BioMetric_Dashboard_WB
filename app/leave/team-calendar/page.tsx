@@ -1,3 +1,4 @@
+import { CalendarCheck, CalendarDays, CalendarRange, Users } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import LeaveShell from '@/components/leave/LeaveShell';
 import { selectAllRows } from '@/lib/attendanceExceptions';
@@ -71,16 +72,20 @@ export default async function TeamCalendarPage() {
 
   return (
     <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCount={pendingApprovalsCount}>
-      <div className="mx-auto max-w-5xl space-y-6">
-        <LeavePageHeader title="Team Leave" description="Approved time off for your teammates." />
+      <div className="mx-auto max-w-6xl">
+        <LeavePageHeader
+          title="Team Leave"
+          description="See who's away today and when teammates have approved time off coming up."
+          icon={<Users size={20} aria-hidden="true" />}
+        />
         {error ? (
           <p role="alert" className="rounded-xl border border-[var(--border)] p-4 text-sm">
             Team leave could not be loaded. Refresh to try again.
           </p>
         ) : (
-          <div className="grid items-start gap-5 md:grid-cols-2">
-            <TeamLeaveList title="On leave today" date={formatOrdinalDateWithWeekday(today)} rows={onLeaveToday} empty="No teammates are on approved leave today." />
-            <TeamLeaveList title="Upcoming approved leave" rows={upcoming} empty="No upcoming approved leave." />
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <TeamLeaveList today={today} rows={onLeaveToday} />
+            <TeamLeaveList rows={upcoming} />
           </div>
         )}
       </div>
@@ -88,31 +93,65 @@ export default async function TeamCalendarPage() {
   );
 }
 
-function TeamLeaveList({ title, date, rows, empty }: {
-  title: string;
-  date?: string;
+const monthLabel = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
+
+function TeamLeaveList({ today, rows }: {
+  today?: string;
   rows: TeamLeaveRow[];
-  empty: string;
 }) {
+  const Icon = today ? CalendarCheck : CalendarRange;
+
   return (
-    <section className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)]">
-      <header className="border-b border-[var(--border)] px-5 py-4">
-        <h2 className="font-semibold text-[var(--text-primary)]">{title}</h2>
-        {date && <p className="mt-1 text-sm text-[var(--text-muted)]">{date}</p>}
+    <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm">
+      <header className="flex items-center gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-5 py-4">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/10 text-[var(--accent)]">
+          <Icon size={18} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+            {today ? 'On leave today' : 'Upcoming approved leave'}
+          </h2>
+          {today && (
+            <time dateTime={today} className="mt-0.5 block text-sm text-[var(--text-muted)]">
+              {formatOrdinalDateWithWeekday(today)}
+            </time>
+          )}
+        </div>
       </header>
       {rows.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-[var(--text-muted)]">{empty}</p>
+        <div className="flex min-h-36 flex-col items-center justify-center gap-3 px-5 py-7 text-center">
+          <span className="flex size-10 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+            <CalendarDays size={18} aria-hidden="true" />
+          </span>
+          <p className="text-sm text-[var(--text-muted)]">
+            {today ? 'No teammates are on approved leave today.' : 'No upcoming approved leave.'}
+          </p>
+        </div>
       ) : (
-        <ul className="divide-y divide-[var(--border)]">
+        <ul className="divide-y divide-[var(--border)] px-5">
           {rows.map((row) => (
-            <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm">
-              <span className="font-medium text-[var(--text-primary)]">{row.teammate.full_name}</span>
-              <span className="text-[var(--text-muted)]">
-                {row.start_date === row.end_date
-                  ? formatOrdinalDate(row.start_date)
-                  : formatOrdinalDateRange(row.start_date, row.end_date)}
-                {row.is_half_day && ` · Half day${row.half_day_session ? ` (${row.half_day_session})` : ''}`}
-              </span>
+            <li key={row.id} className="flex items-center gap-3 py-3.5">
+              <div aria-hidden="true" className="flex w-12 shrink-0 flex-col items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] py-1.5">
+                <span className="text-base font-bold leading-none tabular-nums text-[var(--text-primary)]">{Number(row.start_date.slice(8, 10))}</span>
+                <span className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  {monthLabel.format(new Date(`${row.start_date}T00:00:00Z`))}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <p className="break-words text-sm font-semibold text-[var(--text-primary)]">{row.teammate.full_name}</p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-muted)]">
+                  <span>
+                    {row.start_date === row.end_date
+                      ? formatOrdinalDate(row.start_date)
+                      : formatOrdinalDateRange(row.start_date, row.end_date)}
+                  </span>
+                  {row.is_half_day && (
+                    <span className="rounded-full border border-[var(--accent)]/20 bg-[var(--accent)]/10 px-2 py-0.5 font-medium text-[var(--accent)]">
+                      Half day{row.half_day_session ? ` (${row.half_day_session})` : ''}
+                    </span>
+                  )}
+                </p>
+              </div>
             </li>
           ))}
         </ul>
