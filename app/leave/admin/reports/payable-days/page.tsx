@@ -173,6 +173,8 @@ export default function PayableDaysReportPage() {
   const [reviewEmployee, setReviewEmployee] = useState<Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null>(null);
   const [unmarkedLoading, setUnmarkedLoading] = useState<boolean>(false);
   const [unmarkedData, setUnmarkedData] = useState<UnmarkedReportResponse | null>(null);
+  const unmarkedEmployees = (unmarkedData?.employees ?? [])
+    .filter((emp) => !exportExclusions.includes(emp.employeeId));
   const [unmarkedError, setUnmarkedError] = useState<string | null>(null);
   const unmarkedRequest = useRef<AbortController | null>(null);
   const [remindingAll, setRemindingAll] = useState<boolean>(false);
@@ -244,11 +246,11 @@ export default function PayableDaysReportPage() {
       const res = await fetch('/api/leave/admin/reports/payable-days/unmarked', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ year: selectedYear, month: selectedMonth, remindAll: true }),
+        body: JSON.stringify({ year: selectedYear, month: selectedMonth, remindAll: true, excludedEmployeeIds: exportExclusions }),
       });
       const json = await res.json();
       if (res.ok) {
-        const allIds = (unmarkedData?.employees ?? []).map((e) => e.employeeId);
+        const allIds = unmarkedEmployees.map((e) => e.employeeId);
         setRemindedIds(new Set(allIds));
         setRemindMessage(json.message);
       } else {
@@ -290,9 +292,19 @@ export default function PayableDaysReportPage() {
     return Array.from(depts).sort();
   }, [reportData]);
 
+  const visibleEmployees = useMemo(() => (reportData?.employees ?? [])
+    .filter((emp) => !exportExclusions.includes(emp.employeeId)), [reportData, exportExclusions]);
+  const excludedCount = (reportData?.employees.length ?? 0) - visibleEmployees.length;
+  const visibleSummary = {
+    onboard: visibleEmployees.filter((emp) => emp.category === 'ONBOARD').length,
+    notice: visibleEmployees.filter((emp) => emp.category === 'NOTICE').length,
+    exited: visibleEmployees.filter((emp) => emp.category === 'FF_EXITED').length,
+    unmarked: visibleEmployees.filter((emp) => (emp.unmarkedAbsentDays ?? 0) > 0).length,
+    lwp: Number(visibleEmployees.reduce((sum, emp) => sum + emp.lwpDays, 0).toFixed(2)),
+    payable: Number(visibleEmployees.reduce((sum, emp) => sum + emp.payableDays, 0).toFixed(2)),
+  };
   const filteredEmployees = useMemo(() => {
-    if (!reportData) return [];
-    return reportData.employees
+    return visibleEmployees
       .filter((emp) => {
         if (categoryFilter !== 'all' && emp.category !== categoryFilter) return false;
         if (deptFilter !== 'all' && emp.department !== deptFilter) return false;
@@ -321,7 +333,7 @@ export default function PayableDaysReportPage() {
         }
         return sortAsc ? diff : -diff;
       });
-  }, [reportData, deptFilter, categoryFilter, searchTerm, sortField, sortAsc]);
+  }, [visibleEmployees, deptFilter, categoryFilter, searchTerm, sortField, sortAsc]);
 
   function handleSort(field: 'employeeCode' | 'name' | 'payableDays' | 'lwpDays') {
     if (sortField === field) {
@@ -331,9 +343,6 @@ export default function PayableDaysReportPage() {
       setSortAsc(true);
     }
   }
-
-  const exportEmployees = filteredEmployees.filter((emp) => !exportExclusions.includes(emp.employeeId));
-  const excludedExportCount = filteredEmployees.length - exportEmployees.length;
 
   function saveExportSettings() {
     if (draftExclusions === null) return;
@@ -348,12 +357,12 @@ export default function PayableDaysReportPage() {
   }
 
   async function handleExportExcel() {
-    if (!reportData || exportEmployees.length === 0) return;
+    if (!reportData || filteredEmployees.length === 0) return;
     if (reportData.hasAttendance === false) {
       alert('Download Blocked: Biometric attendance has not been uploaded for this month. Please upload attendance first.');
       return;
     }
-    const exportRows = exportEmployees.map((emp) => ({
+    const exportRows = filteredEmployees.map((emp) => ({
       'Employee Code': emp.employeeCode,
       'Name': emp.name,
       'Department': emp.department,
@@ -374,12 +383,12 @@ export default function PayableDaysReportPage() {
   }
 
   function handleExportCSV() {
-    if (!reportData || exportEmployees.length === 0) return;
+    if (!reportData || filteredEmployees.length === 0) return;
     if (reportData.hasAttendance === false) {
       alert('Download Blocked: Biometric attendance has not been uploaded for this month. Please upload attendance first.');
       return;
     }
-    const exportRows = exportEmployees.map((emp) => ({
+    const exportRows = filteredEmployees.map((emp) => ({
       'Employee Code': emp.employeeCode,
       'Name': emp.name,
       'Department': emp.department,
@@ -417,9 +426,9 @@ export default function PayableDaysReportPage() {
             >
               <Bell size={15} className="text-amber-600 dark:text-amber-400" />
               <span>Review Unmarked Leaves</span>
-              {reportData?.summary.unmarkedAbsentEmployeeCount ? (
+              {visibleSummary.unmarked ? (
                 <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
-                  {reportData.summary.unmarkedAbsentEmployeeCount}
+                  {visibleSummary.unmarked}
                 </span>
               ) : null}
             </button>
@@ -431,12 +440,12 @@ export default function PayableDaysReportPage() {
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs font-semibold disabled:opacity-40"
             >
               <Settings2 size={15} />
-              Export Settings{excludedExportCount > 0 ? ` (${excludedExportCount} excluded)` : ''}
+              Report Settings{excludedCount > 0 ? ` (${excludedCount} excluded)` : ''}
             </button>
             <button
               type="button"
               onClick={handleExportExcel}
-              disabled={!reportData || exportEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={!reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download formatted Excel sheet'}
             >
@@ -446,7 +455,7 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={handleExportCSV}
-              disabled={!reportData || exportEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={!reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download CSV'}
             >
@@ -460,9 +469,9 @@ export default function PayableDaysReportPage() {
       {exportSettingsError && <p role="alert" className="text-sm text-rose-600">{exportSettingsError}</p>}
       {draftExclusions !== null && reportData && (
         <section className="space-y-3 rounded-2xl border border-[var(--border)] p-5">
-          <h2 className="text-sm font-semibold">Exclude employees from downloads</h2>
+          <h2 className="text-sm font-semibold">Exclude employees from Payable Days</h2>
           <p className="text-sm text-[var(--text-secondary)]">
-            Checked employees are excluded from Excel and CSV. Settings are saved in this browser.
+            Checked employees are hidden from the report and excluded from Excel and CSV. Settings are saved in this browser.
           </p>
           <div className="max-h-64 overflow-y-auto rounded-lg border border-[var(--border)]">
             {[...reportData.employees].sort((a, b) => a.name.localeCompare(b.name)).map((emp) => (
@@ -606,13 +615,13 @@ export default function PayableDaysReportPage() {
       )}
 
       {/* Unmarked Absences Action Required Banner */}
-      {reportData && (reportData.summary.unmarkedAbsentEmployeeCount ?? 0) > 0 && (
+      {reportData && (visibleSummary.unmarked) > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-amber-500/10 border-2 border-amber-500/30 text-amber-800 dark:text-amber-200 rounded-2xl p-4 text-xs shadow-sm">
           <div className="flex items-start gap-3">
             <AlertTriangle size={20} className="shrink-0 text-amber-500 mt-0.5" />
             <div className="space-y-1">
               <strong className="block font-bold text-sm">
-                Action Required: {reportData.summary.unmarkedAbsentEmployeeCount} Employee(s) Have Unmarked Absences
+                Action Required: {visibleSummary.unmarked} Employee(s) Have Unmarked Absences
               </strong>
               <p className="leading-relaxed text-[var(--text-muted)]">
                 Biometric punch logs indicate absences that have not yet been marked in the leave portal.
@@ -657,10 +666,10 @@ export default function PayableDaysReportPage() {
                 <span className="text-[11px] font-semibold uppercase tracking-wider">Total Staff</span>
               </div>
               <p className="text-2xl font-black text-[var(--text-primary)]">
-                {reportData.summary.totalEmployees}
+                {visibleEmployees.length}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                {reportData.summary.onboardCount ?? 0} Onboard • {reportData.summary.noticeCount ?? 0} Notice • {reportData.summary.ffExitedCount ?? 0} FF
+                {visibleSummary.onboard} Onboard • {visibleSummary.notice} Notice • {visibleSummary.exited} FF
               </p>
             </div>
 
@@ -692,7 +701,7 @@ export default function PayableDaysReportPage() {
                 <span className="text-[11px] font-bold uppercase tracking-wider">Total LWP Days</span>
               </div>
               <p className="text-2xl font-black text-amber-600 dark:text-amber-400">
-                {reportData.summary.totalLwpDays}
+                {visibleSummary.lwp}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Deducted from gross</p>
             </div>
@@ -703,7 +712,7 @@ export default function PayableDaysReportPage() {
                 <span className="text-[11px] font-bold uppercase tracking-wider">Net Payable Days</span>
               </div>
               <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                {reportData.summary.totalPayableDays}
+                {visibleSummary.payable}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Ready for payroll</p>
             </div>
@@ -732,10 +741,10 @@ export default function PayableDaysReportPage() {
               onChange={(e) => setCategoryFilter(e.target.value as any)}
               className="bg-[var(--bg-card)] border border-[var(--border)] rounded-xl px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             >
-              <option value="all">All Rosters ({reportData.employees.length})</option>
-              <option value="ONBOARD">Onboard Active ({reportData.summary.onboardCount ?? 0})</option>
-              <option value="NOTICE">Notice Period ({reportData.summary.noticeCount ?? 0})</option>
-              <option value="FF_EXITED">Full &amp; Final ({reportData.summary.ffExitedCount ?? 0})</option>
+              <option value="all">All Rosters ({visibleEmployees.length})</option>
+              <option value="ONBOARD">Onboard Active ({visibleSummary.onboard})</option>
+              <option value="NOTICE">Notice Period ({visibleSummary.notice})</option>
+              <option value="FF_EXITED">Full &amp; Final ({visibleSummary.exited})</option>
             </select>
 
             {departments.length > 0 && (
@@ -759,7 +768,7 @@ export default function PayableDaysReportPage() {
 
           <div className="text-xs text-[var(--text-muted)] self-center">
             Showing <strong className="text-[var(--text-primary)]">{filteredEmployees.length}</strong> of{' '}
-            {reportData.employees.length} employees
+            {visibleEmployees.length} employees
           </div>
         </div>
       )}
@@ -984,19 +993,19 @@ export default function PayableDaysReportPage() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3.5 border-b border-[var(--border)] bg-[var(--bg-surface)]/40 text-xs">
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-2.5">
                   <span className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider block">Staff with Absences</span>
-                  <span className="text-lg font-black text-[var(--text-primary)]">{unmarkedData.summary.totalStaffCount}</span>
+                  <span className="text-lg font-black text-[var(--text-primary)]">{unmarkedEmployees.length}</span>
                 </div>
                 <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-2.5">
                   <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider block">Total Unmarked Days</span>
-                  <span className="text-lg font-black text-amber-600 dark:text-amber-400">{unmarkedData.summary.totalUnmarkedDays}d</span>
+                  <span className="text-lg font-black text-amber-600 dark:text-amber-400">{unmarkedEmployees.reduce((sum, emp) => sum + emp.totalUnmarkedDays, 0)}d</span>
                 </div>
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-2.5">
                   <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">Has Paid Balance</span>
-                  <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">{unmarkedData.summary.staffWithSufficientBalanceCount} staff</span>
+                  <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">{unmarkedEmployees.filter((emp) => emp.canCoverWithPaidBalance).length} staff</span>
                 </div>
                 <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-2.5">
                   <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 uppercase tracking-wider block">Zero Paid Balance (LWP)</span>
-                  <span className="text-lg font-black text-rose-600 dark:text-rose-400">{unmarkedData.summary.staffWithZeroBalanceCount} staff</span>
+                  <span className="text-lg font-black text-rose-600 dark:text-rose-400">{unmarkedEmployees.filter((emp) => emp.balances.totalPaid === 0).length} staff</span>
                 </div>
               </div>
             )}
@@ -1009,11 +1018,11 @@ export default function PayableDaysReportPage() {
               <button
                 type="button"
                 onClick={handleRemindAll}
-                disabled={remindingAll || unmarkedLoading || !unmarkedData || unmarkedData.employees.length === 0}
+                disabled={remindingAll || unmarkedLoading || !unmarkedData || unmarkedEmployees.length === 0}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-sm shrink-0 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 {remindingAll ? <RefreshCw size={14} className="animate-spin" /> : <Mail size={14} />}
-                <span>Remind All Staff ({unmarkedData?.employees.length ?? 0})</span>
+                <span>Remind All Staff ({unmarkedEmployees.length})</span>
               </button>
             </div>}
 
@@ -1034,7 +1043,7 @@ export default function PayableDaysReportPage() {
                 </div>
               ) : unmarkedError ? (
                 <p role="alert" className="py-8 text-center text-sm text-rose-600 dark:text-rose-400">{unmarkedError}</p>
-              ) : !unmarkedData || unmarkedData.employees.length === 0 ? (
+              ) : !unmarkedData || unmarkedEmployees.length === 0 ? (
                 <div className="py-16 text-center space-y-2">
                   <CheckCircle2 size={36} className="text-emerald-500 mx-auto" />
                   <h4 className="font-bold text-sm text-[var(--text-primary)]">All Clear! No Unmarked Absences</h4>
@@ -1045,7 +1054,7 @@ export default function PayableDaysReportPage() {
                   </p>
                 </div>
               ) : (
-                unmarkedData.employees.map((emp) => {
+                unmarkedEmployees.map((emp) => {
                   const isReminded = remindedIds.has(emp.employeeId);
                   return (
                     <div
