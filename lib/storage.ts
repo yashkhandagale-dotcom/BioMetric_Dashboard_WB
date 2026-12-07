@@ -1,3 +1,4 @@
+import { invalidatePayableDays } from './payableDaysRevision';
 import { AttendanceRecord, ColumnMapping, UploadedMonth } from './types';
 import { applyEmployeeDirectory, ensureEmployeesFromAttendance, isEmployeeDeleted } from './employeeStore';
 import { createClient } from './supabase/client';
@@ -246,6 +247,7 @@ export async function saveRecords(
   // This month's data just changed — drop it from the cache so the next
   // getRecords(monthKey) call re-fetches instead of serving stale rows.
   invalidateMonthRecordsCache(monthKey);
+  invalidatePayableDays();
 
   return {
     added,

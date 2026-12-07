@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidatePayableDays } from '@/lib/payableDaysRevision';
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Calendar, Clock, User, Edit3, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
@@ -130,6 +132,7 @@ export default function ApprovalCard({
         return;
       }
 
+      invalidatePayableDays();
       router.refresh();
     } catch {
       setError('Could not reach the server — check your connection and retry.');
@@ -168,6 +171,7 @@ export default function ApprovalCard({
         return;
       }
 
+      invalidatePayableDays();
       router.refresh();
     } catch {
       setError('Could not reach the server — check your connection and retry.');

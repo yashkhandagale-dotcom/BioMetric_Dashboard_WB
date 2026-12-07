@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidatePayableDays } from '@/lib/payableDaysRevision';
+
 import { useEffect, useMemo, useState } from 'react';
 import { calculateEndDateFromWorkingDays, calculateWorkingDays } from '@/lib/workingDaysCalculator';
 import { formatOrdinalDateRange, DATE_INPUT_MIN, DATE_INPUT_MAX, sanitizeDateString } from '@/lib/dateFormat';
@@ -200,6 +202,7 @@ export default function RecordLeaveForm({
     setStartDate('');
     setEndDate('');
     setReason('');
+    invalidatePayableDays();
     onSuccess?.(body);
   }
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidatePayableDays } from '@/lib/payableDaysRevision';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
@@ -231,6 +233,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
     try {
       const res = await fetch(`/api/leave/approvals/${requestId}/approve`, { method: 'POST' });
       if (res.ok) {
+        invalidatePayableDays();
         ackOne(notificationId);
         router.refresh();
       }

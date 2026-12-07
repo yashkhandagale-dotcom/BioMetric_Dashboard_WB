@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { getPayableDaysRevision, subscribeToPayableDays, invalidatePayableDays } from '@/lib/payableDaysRevision';
 import Link from 'next/link';
 import {
   FileSpreadsheet,
@@ -133,19 +134,41 @@ const MONTH_NAMES = [
 
 const EXPORT_EXCLUSIONS_KEY = 'payable-days-export-exclusions';
 
+type ReportCategory = 'all' | 'ONBOARD' | 'NOTICE' | 'FF_EXITED';
+type ReportSortField = 'employeeCode' | 'name' | 'payableDays' | 'lwpDays';
+
+let lastView: {
+  selectedYear: number;
+  selectedMonth: number;
+  clampNewJoiners: boolean;
+  excludeExited: boolean;
+  searchTerm: string;
+  deptFilter: string;
+  categoryFilter: ReportCategory;
+  sortField: ReportSortField;
+  sortAsc: boolean;
+  hasGenerated: boolean;
+} | undefined;
+let lastReport: { key: string; data: ReportData } | undefined;
+
 export default function PayableDaysReportPage() {
   const now = new Date();
   const currentYear = now.getUTCFullYear();
   const currentMonth = now.getUTCMonth() + 1;
 
-  const [selectedYear, setSelectedYear] = useState<number>(currentYear);
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
-  const [clampNewJoiners, setClampNewJoiners] = useState<boolean>(true);
-  const [excludeExited, setExcludeExited] = useState<boolean>(false);
+  const [selectedYear, setSelectedYear] = useState(lastView?.selectedYear ?? currentYear);
+  const [selectedMonth, setSelectedMonth] = useState(lastView?.selectedMonth ?? currentMonth);
+  const [clampNewJoiners, setClampNewJoiners] = useState(lastView?.clampNewJoiners ?? true);
+  const [excludeExited, setExcludeExited] = useState(lastView?.excludeExited ?? false);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [reportData, setReportData] = useState<ReportData | null>(null);
+  const [hasGenerated, setHasGenerated] = useState(lastView?.hasGenerated ?? false);
+  const revision = useSyncExternalStore(subscribeToPayableDays, getPayableDaysRevision, () => 0);
+  const reportUrl = `/api/leave/admin/reports/payable-days?year=${selectedYear}&month=${selectedMonth}&clampNewJoiners=${clampNewJoiners}&excludeExited=${excludeExited}`;
+  const reportKey = `${revision}:${reportUrl}`;
+  const [report, setReport] = useState(() => lastReport);
+  const reportData = report?.key === reportKey ? report.data : null;
   const [exportExclusions, setExportExclusions] = useState<string[]>([]);
   const [draftExclusions, setDraftExclusions] = useState<string[] | null>(null);
   const [exportSettingsError, setExportSettingsError] = useState<string | null>(null);
@@ -162,11 +185,11 @@ export default function PayableDaysReportPage() {
   }, []);
 
   // Filters for generated data
-  const [searchTerm, setSearchTerm] = useState<string>('');
-  const [deptFilter, setDeptFilter] = useState<string>('all');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'ONBOARD' | 'NOTICE' | 'FF_EXITED'>('all');
-  const [sortField, setSortField] = useState<'employeeCode' | 'name' | 'payableDays' | 'lwpDays'>('employeeCode');
-  const [sortAsc, setSortAsc] = useState<boolean>(true);
+  const [searchTerm, setSearchTerm] = useState(lastView?.searchTerm ?? '');
+  const [deptFilter, setDeptFilter] = useState(lastView?.deptFilter ?? 'all');
+  const [categoryFilter, setCategoryFilter] = useState<ReportCategory>(lastView?.categoryFilter ?? 'all');
+  const [sortField, setSortField] = useState<ReportSortField>(lastView?.sortField ?? 'employeeCode');
+  const [sortAsc, setSortAsc] = useState(lastView?.sortAsc ?? true);
 
   // Unmarked Absences Review Modal states
   const [showUnmarkedModal, setShowUnmarkedModal] = useState<boolean>(false);
@@ -263,24 +286,49 @@ export default function PayableDaysReportPage() {
     }
   }
 
-  async function fetchReport() {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/leave/admin/reports/payable-days?year=${selectedYear}&month=${selectedMonth}&clampNewJoiners=${clampNewJoiners}&excludeExited=${excludeExited}`
-      );
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || `Failed to fetch report (${res.status})`);
-      }
-      const data: ReportData = await res.json();
-      setReportData(data);
-    } catch (err: any) {
-      setError(err.message || 'Error loading report');
-    } finally {
+  useEffect(() => {
+    lastView = {
+      selectedYear, selectedMonth, clampNewJoiners, excludeExited,
+      searchTerm, deptFilter, categoryFilter, sortField, sortAsc, hasGenerated,
+    };
+  }, [selectedYear, selectedMonth, clampNewJoiners, excludeExited, searchTerm, deptFilter, categoryFilter, sortField, sortAsc, hasGenerated]);
+
+  useEffect(() => {
+    if (!hasGenerated) return;
+    if (lastReport?.key === reportKey) {
+      setReport(lastReport);
       setLoading(false);
+      setError(null);
+      return;
     }
+
+    const controller = new AbortController();
+    async function loadReport() {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch(reportUrl, { signal: controller.signal, cache: 'no-store' });
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error(data.error || `Failed to fetch report (${response.status})`);
+        lastReport = { key: reportKey, data };
+        setReport(lastReport);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Error loading report');
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+
+    void loadReport();
+    return () => controller.abort();
+  }, [hasGenerated, reportKey, reportUrl]);
+
+  function fetchReport() {
+    if (hasGenerated) invalidatePayableDays();
+    else setHasGenerated(true);
   }
 
   const departments = useMemo(() => {
@@ -586,7 +634,7 @@ export default function PayableDaysReportPage() {
               ) : (
                 <>
                   <CalendarDays size={15} />
-                  Generate Report
+                  {hasGenerated ? 'Refresh Report' : 'Generate Report'}
                 </>
               )}
             </button>
@@ -1188,7 +1236,7 @@ export default function PayableDaysReportPage() {
           onSuccess={() => {
             setRecordLeaveFor(null);
             fetchUnmarkedReport(reviewEmployee?.employeeId);
-            fetchReport();
+            setHasGenerated(true);
           }}
         />
       )}
