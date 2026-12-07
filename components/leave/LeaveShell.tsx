@@ -61,6 +61,7 @@ function navGroups(role: LeaveRole, pendingApprovalsCount: number): NavGroup[] {
       items: [
         { href: '/leave/me', label: 'My Leave', icon: Wallet, exact: true },
         { href: '/leave/attendance', label: 'Attendance', icon: CalendarClock },
+        { href: '/leave/team-calendar', label: 'Team Leave', icon: Users },
       ],
     });
   }
@@ -81,6 +82,7 @@ function navGroups(role: LeaveRole, pendingApprovalsCount: number): NavGroup[] {
       items: [
         { href: '/leave/admin', label: 'Leave Balances', icon: LayoutGrid, exact: true },
         { href: '/leave/admin/history', label: 'Leave Tracker', icon: CalendarDays },
+        ...(!showPersonal ? [{ href: '/leave/team-calendar', label: 'Team Leave', icon: Users }] : []),
         { href: '/leave/admin/reports/payable-days', label: 'Payable Days', icon: FileSpreadsheet },
         { href: '/leave/admin/reports/year-end-settlement', label: 'Year-End Review', icon: Award },
         { href: '/leave/approvals', label: 'Approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
