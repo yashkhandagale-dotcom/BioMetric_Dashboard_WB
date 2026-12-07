@@ -7,93 +7,8 @@ import { runLeaveThresholdCheck } from '@/lib/leaveSupabase/thresholdCheck';
 import { runEscalationSweep } from '@/lib/leaveSupabase/attendanceEscalation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-const JOBS = ['probation-accrual', 'annual-reset', 'pending-leave-reminders', 'leave-threshold-check', 'attendance-escalation-sweep'] as const;
+const JOBS = ['annual-reset', 'pending-leave-reminders', 'leave-threshold-check', 'attendance-escalation-sweep'] as const;
 type Job = (typeof JOBS)[number];
-
-// D7-1: these two SQL functions already exist (schema.sql migration
-// 002) and already do the right math — this route is purely the
-// "wiring a scheduler" MoSCoW called for, not a reimplementation.
-//
-// Neither function is idempotent by itself: fn_apply_probation_month_
-// accrual does `accrued = accrued + v_credit` and fn_annual_leave_reset
-// does `opening_balance = opening_balance + v_carry_forward` — calling
-// either twice for the same period really would double-credit, which is
-// exactly what the Day 7 AC ("hitting a job endpoint twice in a row does
-// not double-credit or double-reset anything") is checking. So this
-// route checks balance_transactions for a matching audit row from a
-// previous run BEFORE calling the RPC, and skips if one already exists,
-// rather than modifying the SQL functions themselves.
-
-function monthsSinceDOJ(doj: string, asOf: Date): number {
-  const d = new Date(`${doj}T00:00:00Z`);
-  let months = (asOf.getUTCFullYear() - d.getUTCFullYear()) * 12 + (asOf.getUTCMonth() - d.getUTCMonth());
-  if (asOf.getUTCDate() < d.getUTCDate()) months -= 1;
-  return Math.max(months, 0);
-}
-
-async function runProbationAccrual(service: SupabaseClient, asOf: Date) {
-  const { data: employees, error: empError } = await service
-    .from('employees')
-    .select('id, date_of_joining')
-    .not('date_of_joining', 'is', null);
-  if (empError) throw new Error(empError.message);
-
-  const { data: plType, error: plError } = await service.from('leave_types').select('id').eq('code', 'PL').single();
-  if (plError || !plType) throw new Error(plError?.message ?? 'PL leave type not found');
-
-  const results: { employeeId: string; completedMonth: number; ran: boolean; reason: string }[] = [];
-
-  for (const emp of employees ?? []) {
-    const completedMonth = monthsSinceDOJ(emp.date_of_joining, asOf);
-    if (completedMonth < 1) {
-      results.push({ employeeId: emp.id, completedMonth, ran: false, reason: 'Not yet 1 full month since joining' });
-      continue;
-    }
-
-    const { data: balance } = await service
-      .from('leave_balances')
-      .select('id')
-      .eq('employee_id', emp.id)
-      .eq('leave_type_id', plType.id)
-      .order('fy_start_year', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (!balance) {
-      results.push({ employeeId: emp.id, completedMonth, ran: false, reason: 'No PL balance row yet — not seeded/prorated' });
-      continue;
-    }
-
-    // Idempotency guard: fn_apply_probation_month_accrual always writes a
-    // balance_transactions note containing "month <N>" for this exact
-    // completed_month — if one's already there, this month was already run.
-    const { data: existing } = await service
-      .from('balance_transactions')
-      .select('id')
-      .eq('leave_balance_id', balance.id)
-      .ilike('note', `%month ${completedMonth}%`)
-      .limit(1);
-
-    if (existing && existing.length > 0) {
-      results.push({ employeeId: emp.id, completedMonth, ran: false, reason: 'Already recorded for this month' });
-      continue;
-    }
-
-    const { error: rpcError } = await service.rpc('fn_apply_probation_month_accrual', {
-      p_employee_id: emp.id,
-      p_completed_month: completedMonth,
-    });
-
-    results.push({
-      employeeId: emp.id,
-      completedMonth,
-      ran: !rpcError,
-      reason: rpcError ? rpcError.message : 'Accrual applied',
-    });
-  }
-
-  return { job: 'probation-accrual', ranCount: results.filter((r) => r.ran).length, results };
-}
 
 async function runAnnualReset(service: SupabaseClient, asOf: Date) {
   // The FY that just ended, rolling into the current one — same 25-Mar
@@ -249,7 +164,6 @@ async function runAttendanceEscalationSweepJob(service: SupabaseClient) {
 async function runJob(job: Job) {
   const service = createLeaveServiceClient();
   const now = new Date();
-  if (job === 'probation-accrual') return runProbationAccrual(service, now);
   if (job === 'annual-reset') return runAnnualReset(service, now);
   if (job === 'pending-leave-reminders') return runPendingLeaveReminders(service, now);
   if (job === 'attendance-escalation-sweep') return runAttendanceEscalationSweepJob(service);

@@ -21,7 +21,7 @@ export const PREDEFINED_HOLIDAYS: PredefinedMap = {
       { date: '2026-05-01', name: 'Maharashtra Day' },
       { date: '2026-09-14', name: 'Ganesh Chaturthi' },
       { date: '2026-10-02', name: 'Gandhi Jayanti' },
-      { date: '2026-10-21', name: 'Dussera' },
+      { date: '2026-10-20', name: 'Dussehra' },
       { date: '2026-11-09', name: 'Diwali' },
       { date: '2026-11-10', name: 'Diwali' },
       { date: '2026-12-25', name: 'Christmas' },

@@ -22,7 +22,9 @@ test('calculateWorkingDays excludes weekends and predefined holidays', () => {
   const clearWeek = calculateWorkingDays('2026-11-16', '2026-11-20', 'MUM');
   assert.equal(clearWeek, 5);
 
-  // Monday 2026-10-19 to Friday 2026-10-23 contains Dussera (2026-10-21) -> exactly 4 working days
+  assert.equal(calculateWorkingDays('2026-10-20', '2026-10-20', 'MUM'), 0);
+  assert.equal(calculateWorkingDays('2026-10-21', '2026-10-21', 'MUM'), 1);
+  // Monday 19 October to Friday 23 October includes the Mumbai Dussehra holiday.
   const dusseraWeek = calculateWorkingDays('2026-10-19', '2026-10-23', 'MUM');
   assert.equal(dusseraWeek, 4);
 
