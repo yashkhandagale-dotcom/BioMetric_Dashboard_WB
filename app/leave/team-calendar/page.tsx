@@ -1,10 +1,10 @@
 import { CalendarCheck, CalendarDays, CalendarRange, Users } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
-import LeaveShell from '@/components/leave/LeaveShell';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 import { formatOrdinalDate, formatOrdinalDateRange, formatOrdinalDateWithWeekday } from '@/lib/dateFormat';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
-import { requireLeaveAccess } from '@/lib/leaveSupabase/requireLeaveAccess';
+import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
+import { redirect } from 'next/navigation';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { isNonWorkingDay, getHolidayDateSet } from '@/lib/workingDaysCalculator';
 
@@ -18,10 +18,12 @@ interface TeamLeaveRow {
 }
 
 export default async function TeamCalendarPage() {
-  const [{ employee, pendingApprovalsCountPromise }, supabase] = await Promise.all([
-    requireLeaveAccess(),
+  const [employee, supabase] = await Promise.all([
+    getCurrentEmployee(),
     createLeaveClient(),
   ]);
+  if (!employee) redirect('/leave/login');
+
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   let rows: TeamLeaveRow[] = [];
   let error = false;
@@ -74,27 +76,25 @@ export default async function TeamCalendarPage() {
   const upcoming = rows.filter((row) => row.start_date > today);
 
   return (
-    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCountPromise={pendingApprovalsCountPromise}>
-      <div className="mx-auto max-w-6xl">
-        <LeavePageHeader
-          title="Team Leave"
-          description={allOffices
-            ? 'See who’s on approved leave today and what’s coming up across all offices.'
-            : "See who's away today and when teammates have approved time off coming up."}
-          icon={<Users size={20} aria-hidden="true" />}
-        />
-        {error ? (
-          <p role="alert" className="rounded-xl border border-[var(--border)] p-4 text-sm">
-            Team leave could not be loaded. Refresh to try again.
-          </p>
-        ) : (
-          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <TeamLeaveList today={today} rows={onLeaveToday} showOffice={allOffices} />
-            <TeamLeaveList rows={upcoming} showOffice={allOffices} />
-          </div>
-        )}
-      </div>
-    </LeaveShell>
+    <div className="mx-auto max-w-6xl">
+      <LeavePageHeader
+        title="Team Leave"
+        description={allOffices
+          ? 'See who’s on approved leave today and what’s coming up across all offices.'
+          : "See who's away today and when teammates have approved time off coming up."}
+        icon={<Users size={20} aria-hidden="true" />}
+      />
+      {error ? (
+        <p role="alert" className="rounded-xl border border-[var(--border)] p-4 text-sm">
+          Team leave could not be loaded. Refresh to try again.
+        </p>
+      ) : (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <TeamLeaveList today={today} rows={onLeaveToday} showOffice={allOffices} />
+          <TeamLeaveList rows={upcoming} showOffice={allOffices} />
+        </div>
+      )}
+    </div>
   );
 }
 
