@@ -8,6 +8,7 @@ import { selectAllRows } from '@/lib/attendanceExceptions';
 import { LeaveHistoryRow } from '@/components/leave/LeaveHistoryTable';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import TeamTabs from '@/components/leave/TeamTabs';
+import ScheduledWorkEvents from '@/components/leave/ScheduledWorkEvents';
 
 type HistoryRow = {
   id: string;
@@ -64,6 +65,8 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
         .from('employees')
         .select('id, full_name, employee_code, department, office')
         .in('id', employeeIds)
+        .eq('is_deleted', false)
+        .neq('employment_status', 'exited')
         .order('full_name');
       reports = data ?? [];
       reportsError = fetchError;
@@ -73,6 +76,8 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
       .from('employees')
       .select('id, full_name, employee_code, department, office')
       .eq('reporting_lead_id', employee?.id ?? '')
+      .eq('is_deleted', false)
+      .neq('employment_status', 'exited')
       .order('full_name');
     reports = data ?? [];
     reportsError = error;
@@ -184,6 +189,8 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
           tone={pendingRegularisations > 0 ? 'warn' : 'neutral'}
         />
       </div>
+
+      <ScheduledWorkEvents reports={reports} />
 
       <TeamTabs
         tab={activeSection}

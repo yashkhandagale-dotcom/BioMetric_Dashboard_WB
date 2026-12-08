@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { durationToMinutes, isPunchlessWeekend, isPunchTimeValid } from './parseCSV';
 import { isAbsent, isPresent, isWeeklyOff, isMissedPunchOut } from './useDashboardData';
 import { getPredefinedHolidays } from './predefinedHolidays';
+import { loadScheduledCoverage, scheduledSessionForDate, workingHalfHasPunches, type ScheduledCoverage } from './scheduledWorkCoverage';
+import { createLeaveServiceClient } from './leaveSupabase/server';
 
 // Server-side (Leave Tracker) attendance-exception detection for the
 // "Absentees" and "Half Day / Missed Punch" tabs.
@@ -177,11 +179,14 @@ async function resolveDefaultDate(supabase: SupabaseClient): Promise<string> {
 function classifyEmployeeDay(
   emp: EmployeeRow,
   date: string,
-  rec: AttendanceRow | undefined
+  rec: AttendanceRow | undefined,
+  scheduled: ScheduledCoverage[] = [],
 ): { kind: 'absent'; row: AbsenteeCandidate } | { kind: 'half_day'; row: HalfDayCandidate } | null {
   if (emp.date_of_joining && date < emp.date_of_joining) return null;
   if (!rec) return null; // no punch data uploaded for this date yet — nothing to act on
   if (isWeeklyOff(rec.status ?? '')) return null;
+  const session = scheduledSessionForDate(scheduled, date);
+  if (session === 'full') return null;
 
   if (isPunchlessWeekend({
     date,
@@ -194,6 +199,19 @@ function classifyEmployeeDay(
   })) return null;
 
   const workedMinutes = durationToMinutes(rec.duration ?? '');
+  if (session) {
+    if (workingHalfHasPunches(session, rec.in_time, rec.out_time) || (isPresent(rec.status ?? '') && workedMinutes > 300)) return null;
+    return {
+      kind: 'half_day',
+      row: {
+        employeeId: emp.id, employeeCode: emp.employee_code, employeeName: emp.full_name,
+        department: emp.department, office: emp.office, date,
+        workingHours: rec.duration ?? '--', firstPunch: rec.in_time, lastPunch: rec.out_time,
+        reason: `${session} scheduled work event · ${session === 'AM' ? 'PM' : 'AM'} attendance needs review`,
+        status: rec.status ?? '',
+      },
+    };
+  }
 
   if (isMissedPunchOut(rec.status ?? '')) {
     return {
@@ -343,6 +361,7 @@ export async function getAttendanceExceptions(
     { data: customHolidays, error: holidaysError },
     { data: resolved, error: resolvedError },
     { data: regularised, error: regularisedError },
+    { rows: scheduled, error: scheduledError },
   ] = await Promise.all([
     selectAllRows<EmployeeRow>((from, to) =>
       supabase
@@ -377,9 +396,10 @@ export async function getAttendanceExceptions(
     // Day tabs and the employee's own unmarked list would disagree.
     supabase.from('attendance_exceptions').select('employee_id, resolution, employee_choice').eq('exception_date', date),
     getApprovedRegularisedDays(supabase, date, date),
+    loadScheduledCoverage(createLeaveServiceClient(), date, date),
   ]);
 
-  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError;
+  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError || scheduledError;
   if (firstError) {
     throw new Error(firstError.message);
   }
@@ -410,7 +430,7 @@ export async function getAttendanceExceptions(
     if (exemptEmployeeIds.has(emp.id)) continue;
     if (holidayDatesByOffice.get(emp.office)?.has(date)) continue;
 
-    const result = classifyEmployeeDay(emp, date, attendanceByCode.get(emp.employee_code));
+    const result = classifyEmployeeDay(emp, date, attendanceByCode.get(emp.employee_code), scheduled.filter((row) => row.employee_id === emp.id));
     if (!result) continue;
     // Approved leave still permits a biometric short-day candidate to surface,
     // because that evidence is what changes 1.0 leave to 0.5. A true absence
@@ -487,6 +507,7 @@ export async function getAttendanceExceptionsRange(
     { data: customHolidays, error: holidaysError },
     { data: resolved, error: resolvedError },
     { data: regularised, error: regularisedError },
+    { rows: scheduled, error: scheduledError },
   ] = await Promise.all([
     selectAllRows<EmployeeRow>((from, to) =>
       supabase
@@ -540,9 +561,10 @@ export async function getAttendanceExceptionsRange(
         .range(from, to)
     ),
     getApprovedRegularisedDays(supabase, startDate, endDate),
+    loadScheduledCoverage(createLeaveServiceClient(), startDate, endDate),
   ]);
 
-  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError;
+  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError || scheduledError;
   if (firstError) {
     throw new Error(firstError.message);
   }
@@ -590,6 +612,12 @@ export async function getAttendanceExceptionsRange(
 
   const absentees: AbsenteeCandidate[] = [];
   const halfDayCandidates: HalfDayCandidate[] = [];
+  const scheduledByEmployee = new Map<string, ScheduledCoverage[]>();
+  for (const row of scheduled) {
+    const coverage = scheduledByEmployee.get(row.employee_id) ?? [];
+    coverage.push(row);
+    scheduledByEmployee.set(row.employee_id, coverage);
+  }
 
   let cursor = new Date(`${startDate}T00:00:00Z`);
   const end = new Date(`${endDate}T00:00:00Z`);
@@ -608,7 +636,7 @@ export async function getAttendanceExceptionsRange(
       if (resolvedToday?.has(emp.id)) continue;
       if (exemptToday?.has(emp.id)) continue;
       if (holidayDatesByOffice.get(emp.office)?.has(date)) continue;
-      const result = classifyEmployeeDay(emp, date, attendanceByCode?.get(emp.employee_code));
+      const result = classifyEmployeeDay(emp, date, attendanceByCode?.get(emp.employee_code), scheduledByEmployee.get(emp.id));
       if (!result) continue;
       const empLeaveRanges = leaveRangesByEmployee.get(emp.id);
       const onApprovedLeave = empLeaveRanges?.some((l) => l.start <= date && l.end >= date) ?? false;

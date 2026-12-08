@@ -37,6 +37,8 @@ interface UnmarkedItem {
   firstPunch?: string | null;
   lastPunch?: string | null;
   dayCount: number;
+  paidLeaveUnavailableReason?: string;
+  rejectedHalfDay?: boolean;
 }
 
 interface GroupedUnmarkedEmployee {
@@ -212,6 +214,7 @@ export default function PayableDaysReportPage() {
     employeeName: string;
     date: string;
     isHalfDay?: boolean;
+    decision: 'paid' | 'lwp';
   } | null>(null);
   const [regulariseFor, setRegulariseFor] = useState<{ employeeId: string; date: string } | null>(null);
   const [regularisationReason, setRegularisationReason] = useState('');
@@ -1276,19 +1279,32 @@ export default function PayableDaysReportPage() {
                             <div className="flex flex-wrap gap-2">
                             <button
                               type="button"
+                              disabled={!!item.paidLeaveUnavailableReason}
                               onClick={() => {
                                 setRecordLeaveFor({
                                   employeeId: emp.employeeId,
                                   employeeName: emp.name,
                                   date: item.date,
                                   isHalfDay: item.kind === 'half_day',
+                                  decision: 'paid',
                                 });
                               }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--accent)]/40 hover:bg-[var(--accent)]/10 text-[var(--accent)] text-[11px] font-bold transition-all shrink-0 self-end sm:self-center cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--accent)]/40 hover:bg-[var(--accent)]/10 text-[var(--accent)] text-[11px] font-bold transition-all shrink-0 self-end sm:self-center disabled:opacity-50"
                             >
                               <CalendarCheck size={12} />
                               <span>Record Leave</span>
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => setRecordLeaveFor({
+                                employeeId: emp.employeeId, employeeName: emp.name, date: item.date,
+                                isHalfDay: item.kind === 'half_day', decision: 'lwp',
+                              })}
+                              className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                            >
+                              Mark LWP
+                            </button>
+                            {!item.rejectedHalfDay && (
                             <button
                               type="button"
                               disabled={regularising}
@@ -1304,8 +1320,12 @@ export default function PayableDaysReportPage() {
                             >
                               Regularise Day
                             </button>
+                            )}
                             </div>
                             </div>
+                            {item.paidLeaveUnavailableReason && (
+                              <p className="text-[var(--text-muted)]">{item.paidLeaveUnavailableReason}</p>
+                            )}
                             {regulariseFor?.employeeId === emp.employeeId && regulariseFor.date === item.date && (
                               <form onSubmit={regulariseDay} className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)]/50 p-3">
                                 <p className="text-[var(--text-muted)]">Counts as present for payroll and preserves the recorded punches and leave balances.</p>
@@ -1365,6 +1385,8 @@ export default function PayableDaysReportPage() {
           employeeName={recordLeaveFor.employeeName}
           presetDate={recordLeaveFor.date}
           presetIsHalfDay={recordLeaveFor.isHalfDay}
+          payrollDecision={recordLeaveFor.decision}
+          title={recordLeaveFor.decision === 'lwp' ? 'Mark LWP' : 'Record Paid Leave'}
           lockHalfDay={recordLeaveFor.isHalfDay}
           onClose={() => setRecordLeaveFor(null)}
           onSuccess={() => {

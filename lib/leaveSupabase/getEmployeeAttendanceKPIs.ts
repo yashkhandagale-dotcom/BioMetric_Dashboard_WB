@@ -3,6 +3,8 @@ import { isPunchlessWeekend } from '../parseCSV';
 import { computeEmployeeKPIs, type ComparisonKPIs } from '../useDashboardData';
 import { getPredefinedHolidays } from '../predefinedHolidays';
 import { getApprovedRegularisedDays, selectAllRows } from '../attendanceExceptions';
+import { loadScheduledCoverage, scheduledSessionForDate, workingHalfHasPunches } from '../scheduledWorkCoverage';
+import { createLeaveServiceClient } from './server';
 import { mapTrackerLeaveType, TrackerLeaveTypeCode } from './leaveTypeMap';
 import { DEFAULT_THRESHOLDS } from '../settings';
 import type { AttendanceRecord, Holiday, LeaveRecord, LeaveType } from '../types';
@@ -78,7 +80,7 @@ export async function getEmployeeAttendanceKPIs(
 ): Promise<{ kpis: EmployeeAttendanceKPIs; recordCount: number; error: { message: string } | null }> {
   const { data: employee, error: empError } = await supabase
     .from('employees')
-    .select('id, employee_code, office')
+    .select('id, employee_code, office, date_of_joining')
     .eq('id', employeeId)
     .single();
 
@@ -90,7 +92,7 @@ export async function getEmployeeAttendanceKPIs(
     };
   }
 
-  const [{ data: attendanceRows, error: attError }, { data: leaveRows, error: leaveError }, { data: customHolidays, error: holError }, { data: regularisedDays, error: regularisedError }] =
+  const [{ data: attendanceRows, error: attError }, { data: leaveRows, error: leaveError }, { data: customHolidays, error: holError }, { data: regularisedDays, error: regularisedError }, { rows: scheduled, error: scheduledError }] =
     await Promise.all([
       selectAllRows<AttendanceRow>((from, to) =>
         supabase
@@ -115,9 +117,10 @@ export async function getEmployeeAttendanceKPIs(
         .gte('date', startDate)
         .lte('date', endDate),
       getApprovedRegularisedDays(supabase, startDate, endDate, employeeId),
+      loadScheduledCoverage(createLeaveServiceClient(), startDate, endDate, employeeId),
     ]);
 
-  const firstError = attError || leaveError || holError || regularisedError;
+  const firstError = attError || leaveError || holError || regularisedError || scheduledError;
   if (firstError) {
     return { kpis: emptyKPIs(), recordCount: 0, error: { message: firstError.message } };
   }
@@ -211,7 +214,22 @@ export async function getEmployeeAttendanceKPIs(
     });
     existingDates.add(d);
   }
-  for (const { regularised_date: date } of regularisedDays) {
+  const regularisedDates = new Set(regularisedDays.map((row) => row.regularised_date));
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const end = endDate < today ? endDate : today;
+  const recordedByDate = new Map(records.map((row) => [row.date, row]));
+  if (scheduled.length > 0) {
+    for (let timestamp = Date.parse(startDate); timestamp <= Date.parse(end); timestamp += 86_400_000) {
+      const date = new Date(timestamp).toISOString().slice(0, 10);
+      if (employee.date_of_joining && date < employee.date_of_joining) continue;
+      const session = scheduledSessionForDate(scheduled, date);
+      const record = recordedByDate.get(date);
+      if (session === 'full' || (session && workingHalfHasPunches(session, record?.inTime, record?.outTime))) {
+        regularisedDates.add(date);
+      }
+    }
+  }
+  for (const date of regularisedDates) {
     if (isWeekendLocal(date) || isHolidayLocal(date, holidays) || leaveMap.has(`${employee.employee_code}__${date}`)) continue;
     const existing = records.find((record) => record.date === date);
     if (existing) {

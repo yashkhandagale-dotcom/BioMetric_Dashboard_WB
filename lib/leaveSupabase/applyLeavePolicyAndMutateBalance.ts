@@ -479,6 +479,22 @@ async function createAndMaybeApprove(
 
   const initialStatus: 'approved' | 'pending' = source === 'hr_manual' ? 'approved' : 'pending';
 
+  if (source === 'hr_manual' && leaveTypeForInsert.code === 'LWP') {
+    const { error } = await service.from('leave_balances').upsert({
+      employee_id: employeeId,
+      leave_type_id: leaveTypeForInsert.id,
+      fy_start_year: fyStartYearForDate(startDate),
+      opening_balance: 0,
+    }, { onConflict: 'employee_id,leave_type_id,fy_start_year', ignoreDuplicates: true });
+    if (error) {
+      return {
+        requestId: null,
+        violation: { type: 'debit_failed', reason: 'Could not prepare the Leave Without Pay balance.' },
+        convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
+      };
+    }
+  }
+
   const { data: created, error: insertError } = await service
     .from('leave_requests')
     .insert({
@@ -771,14 +787,6 @@ async function rejectExistingRequest(
     endDate: existing.end_date,
   });
 
-  // Part C, §C.5 — rejecting a half-day request that originated from
-  // the employee's own attendance-exception response is itself a
-  // decision: it auto-converts to LWP immediately rather than leaving
-  // the day unresolved again. A no-op for any ordinary leave request
-  // that never had a linked attendance_exceptions row (see the
-  // function's own header comment).
-  await applyAutoLwpForRejectedRequest(service, existingRequestId, actingEmployeeId ?? null);
-
   return {
     requestId: existingRequestId,
     convertedToLwp: false,
@@ -805,8 +813,7 @@ async function rejectExistingRequest(
 //   rejecting a regularisation request that originated from Part C.
 // convertPendingRequestToAutoLwp — retypes an EXISTING pending row (an
 //   employee's own "actual half day" self_apply request) in place.
-//   Used for: HR's ACK on a pending half-day request, and a manager
-//   rejecting that same half-day request (rejectExistingRequest above).
+//   Used when HR acknowledges an escalated pending half-day request.
 // ---------------------------------------------------------------------
 
 export interface CreateSystemAutoLwpInput {
@@ -925,52 +932,7 @@ export async function convertPendingRequestToAutoLwp(
   return { requestId, error: null };
 }
 
-// applyAutoLwpForRejectedRequest — called from rejectExistingRequest
-// above right after a rejection succeeds. A no-op for any ordinary
-// rejection: only fires when the rejected row is linked to an
-// attendance_exceptions row with employee_choice='half_day', i.e. it
-// originated from Part C's employee self-serve flow.
-async function applyAutoLwpForRejectedRequest(
-  service: SupabaseClient,
-  rejectedRequestId: string,
-  actingEmployeeId: string | null
-): Promise<void> {
-  const { data: exception } = await service
-    .from('attendance_exceptions')
-    .select('id, employee_id, exception_date')
-    .eq('leave_request_id', rejectedRequestId)
-    .eq('employee_choice', 'half_day')
-    .maybeSingle();
-  if (!exception) return;
-
-  const { data: original } = await service.from('leave_requests').select('is_half_day').eq('id', rejectedRequestId).maybeSingle();
-
-  const { requestId } = await createSystemAutoLwpRequest(service, {
-    employeeId: exception.employee_id,
-    date: exception.exception_date,
-    isHalfDay: !!original?.is_half_day,
-    reason: 'Auto-converted to Leave Without Pay — manager rejected the half-day request.',
-  });
-
-  await service
-    .from('attendance_exceptions')
-    .update({
-      resolution: 'lwp',
-      leave_request_id: requestId,
-      resolved_by: actingEmployeeId,
-      resolved_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', exception.id);
-
-  await service
-    .from('escalation_reminders')
-    .update({ acked_by: actingEmployeeId, acked_at: new Date().toISOString() })
-    .eq('target_type', 'leave_request_pending')
-    .eq('target_id', rejectedRequestId);
-}
-
-// Mirrors applyAutoLwpForRejectedRequest above, for the
+// Automatic LWP for a rejected regularisation, linked through the
 // leave_regularisations table — called from the regularisation reject
 // route (app/api/leave/regularisations/[id]/reject), which is outside
 // this file's normal source-dispatch since regularisations aren't

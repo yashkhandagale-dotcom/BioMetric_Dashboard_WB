@@ -9,6 +9,7 @@ import {
 import { createEmployeeRegularisationRequest, notifyEmployeeRegularisationRequest } from './regularisation';
 import type { TrackerLeaveTypeCode } from './leaveTypeMap';
 import { getAttendanceExceptionsAllPending } from '../attendanceExceptions';
+import { loadScheduledCoverage, scheduledSessionForDate, workingHalfHasPunches } from '../scheduledWorkCoverage';
 import { getLeavePolicyConfig } from './leaveConfig';
 
 // =====================================================================
@@ -315,6 +316,12 @@ export async function respondToAttendanceException(
   if (exception.employee_choice !== null) {
     return { ok: false, error: 'You have already responded to this day.' };
   }
+  const coverage = await loadScheduledCoverage(service, exception.exception_date, exception.exception_date, exception.employee_id);
+  if (coverage.error) return { ok: false, error: 'Could not verify scheduled work for this day.' };
+  const scheduled = scheduledSessionForDate(coverage.rows, exception.exception_date);
+  if (scheduled === 'full' || (scheduled && workingHalfHasPunches(scheduled, exception.first_punch, exception.last_punch))) {
+    return { ok: false, error: 'This day is already covered by scheduled work and attendance.' };
+  }
 
   if (input.choice === 'missed_punch') {
     const { data: regularisationId, error } = await service.rpc('respond_to_missed_punch', {
@@ -564,12 +571,18 @@ export async function sendEscalationReminder(
   if (targetType === 'attendance_exception_unmarked') {
     const { data: exception } = await service
       .from('attendance_exceptions')
-      .select('employee_id, exception_date, employee_choice, resolution')
+      .select('employee_id, exception_date, employee_choice, resolution, first_punch, last_punch')
       .eq('id', targetId)
       .maybeSingle();
     if (!exception) return { ok: false, error: 'Attendance exception not found.' };
     if (exception.employee_choice !== null || exception.resolution !== 'pending') {
       return { ok: false, error: 'This day is no longer unmarked — nothing to remind about.' };
+    }
+    const coverage = await loadScheduledCoverage(service, exception.exception_date, exception.exception_date, exception.employee_id);
+    if (coverage.error) return { ok: false, error: 'Could not verify scheduled work for this day.' };
+    const scheduled = scheduledSessionForDate(coverage.rows, exception.exception_date);
+    if (scheduled === 'full' || (scheduled && workingHalfHasPunches(scheduled, exception.first_punch, exception.last_punch))) {
+      return { ok: false, error: 'This day is already covered by scheduled work and attendance.' };
     }
 
     const { reminderCount, isFinal, error, nextAllowedAt } = await bumpEscalationReminder(
@@ -712,6 +725,11 @@ export async function ackEscalationToLwp(
     if (!exception) return { ok: false, error: 'Attendance exception not found.' };
     if (exception.employee_choice !== null || exception.resolution !== 'pending') {
       return { ok: false, error: 'This day is no longer unmarked.' };
+    }
+    const coverage = await loadScheduledCoverage(service, exception.exception_date, exception.exception_date, exception.employee_id);
+    if (coverage.error) return { ok: false, error: 'Could not verify scheduled work for this day.' };
+    if (scheduledSessionForDate(coverage.rows, exception.exception_date)) {
+      return { ok: false, error: 'Scheduled work covers this date. Review any uncovered half-day in Payable Days.' };
     }
 
     const { requestId, error } = await createSystemAutoLwpRequest(service, {

@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!actingEmployee) {
     return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
   }
-  if (!['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only a manager, lead, or HR can reject leave requests' }, { status: 403 });
   }
 
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   });
 
   const isEffectiveApprover = !!approverId && approverId === actingEmployee.id;
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   let isManaged = false;
   if (!isEffectiveApprover && !isHr) {
     const { employeeIds: managedIds } = await getManagedEmployeeIds(sessionClient, actingEmployee.id);

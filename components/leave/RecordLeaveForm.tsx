@@ -42,6 +42,7 @@ export default function RecordLeaveForm({
   presetIsHalfDay,
   presetLeaveTypeCode,
   lockHalfDay,
+  payrollDecision,
   onSuccess,
 }: {
   presetEmployeeId?: string;
@@ -61,17 +62,18 @@ export default function RecordLeaveForm({
   // end date) over what the system already determined was a half day,
   // which double-counts against the wrong leave duration.
   lockHalfDay?: boolean;
+  payrollDecision?: 'paid' | 'lwp';
   onSuccess?: (result: SubmitResult) => void;
 }) {
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [employeeId, setEmployeeId] = useState<string>('');
 
-  const [leaveTypeCode, setLeaveTypeCode] = useState<'SL' | 'CL' | 'PL' | 'LWP'>(presetLeaveTypeCode ?? 'SL');
+  const [leaveTypeCode, setLeaveTypeCode] = useState<'SL' | 'CL' | 'PL' | 'LWP'>(payrollDecision === 'lwp' ? 'LWP' : presetLeaveTypeCode ?? 'SL');
   const [isHalfDay, setIsHalfDay] = useState(lockHalfDay ? true : presetIsHalfDay ?? false);
   const [halfDaySession, setHalfDaySession] = useState<'AM' | 'PM'>('AM');
   const [startDate, setStartDate] = useState(presetDate ?? '');
-  const [endDate, setEndDate] = useState('');
+  const [endDate, setEndDate] = useState(payrollDecision ? presetDate ?? '' : '');
   const [numDays, setNumDays] = useState<number>(1);
   const [reason, setReason] = useState('');
 
@@ -285,6 +287,7 @@ export default function RecordLeaveForm({
           <input
             type="text"
             value={selectedEmployee ? `${selectedEmployee.full_name} (${selectedEmployee.employee_code})` : employeeSearch}
+            readOnly={!!payrollDecision}
             onChange={(e) => {
               setEmployeeId('');
               setEmployeeSearch(e.target.value);
@@ -320,7 +323,7 @@ export default function RecordLeaveForm({
               onChange={(e) => setLeaveTypeCode(e.target.value as typeof leaveTypeCode)}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)]"
             >
-              {LEAVE_TYPES.map((lt) => (
+              {LEAVE_TYPES.filter((lt) => !payrollDecision || (payrollDecision === 'lwp' ? lt.code === 'LWP' : lt.code !== 'LWP')).map((lt) => (
                 <option key={lt.code} value={lt.code}>{lt.label}</option>
               ))}
             </select>
@@ -330,7 +333,7 @@ export default function RecordLeaveForm({
               <input
                 type="checkbox"
                 checked={isHalfDay}
-                disabled={lockHalfDay}
+                disabled={lockHalfDay || !!payrollDecision}
                 onChange={(e) => setIsHalfDay(e.target.checked)}
               />
               Half day
@@ -346,6 +349,7 @@ export default function RecordLeaveForm({
               <input
                 type="date"
                 value={startDate}
+                readOnly={!!payrollDecision}
                 min={DATE_INPUT_MIN}
                 max={DATE_INPUT_MAX}
                 onChange={(e) => setStartDate(sanitizeDateString(e.target.value))}
@@ -365,6 +369,8 @@ export default function RecordLeaveForm({
               </select>
             </div>
           </div>
+        ) : payrollDecision ? (
+          <p className="text-sm text-[var(--text-muted)]">Date: {startDate}</p>
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

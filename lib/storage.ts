@@ -4,6 +4,7 @@ import { applyEmployeeDirectory, ensureEmployeesFromAttendance, isEmployeeDelete
 import { createClient } from './supabase/client';
 import { durationToMinutes, isPunchlessWeekend, normalizeDate } from './parseCSV';
 import { isWeekend, isNonWorkingDay, getHolidayDateSet } from './workingDaysCalculator';
+import { scheduledSessionForDate, workingHalfHasPunches, type ScheduledSession } from './scheduledWorkCoverage';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // This file used to be pure localStorage. It's now backed by Supabase,
@@ -289,13 +290,25 @@ type RegularisedAttendanceRow = {
   employee: { employee_code: string; full_name: string; department: string; office: string };
 };
 
+type ScheduledDashboardRow = {
+  start_date: string;
+  end_date: string;
+  session: ScheduledSession;
+  employee: RegularisedAttendanceRow['employee'];
+};
+
 async function withRegularisedAttendance(
   records: AttendanceRecord[],
   range: { from: string | null; to: string | null },
   scope: { office?: string; employeeCodes?: string[] },
 ): Promise<AttendanceRecord[]> {
   const supabase = createClient();
-  const approved = await selectAllRows<RegularisedAttendanceRow>((from, to) => {
+  const params = new URLSearchParams();
+  if (range.from) params.set('from', range.from);
+  if (range.to) params.set('to', range.to);
+  if (scope.office) params.set('office', scope.office);
+  const [approved, scheduled] = await Promise.all([
+    selectAllRows<RegularisedAttendanceRow>((from, to) => {
     const query = supabase.from('leave_regularisations')
       .select('regularised_date, employee:employees!leave_regularisations_employee_id_fkey!inner(employee_code, full_name, department, office)')
       .eq('status', 'approved')
@@ -305,9 +318,34 @@ async function withRegularisedAttendance(
     if (scope.office) query.eq('employee.office', scope.office);
     if (scope.employeeCodes) query.in('employee.employee_code', scope.employeeCodes);
     return query.order('id').range(from, to).returns<RegularisedAttendanceRow[]>();
-  }, { throwOnError: true });
+    }, { throwOnError: true }),
+    fetch('/api/leave/scheduled-work-events/coverage?' + params, { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) return [] as ScheduledDashboardRow[];
+      const body = await response.json();
+      return body.rows as ScheduledDashboardRow[];
+    }).catch(() => [] as ScheduledDashboardRow[]),
+  ]);
 
   const active = new Map(records.map((row) => [`${row.employeeCode}__${row.date}`, row]));
+  const scheduledByDay = new Map<string, { date: string; employee: RegularisedAttendanceRow['employee']; coverage: ScheduledDashboardRow[] }>();
+  const codes = scope.employeeCodes ? new Set(scope.employeeCodes) : null;
+  for (const row of scheduled) {
+    if (codes && !codes.has(row.employee.employee_code)) continue;
+    for (let cursor = Date.parse(row.start_date); cursor <= Date.parse(row.end_date); cursor += 86_400_000) {
+      const date = new Date(cursor).toISOString().slice(0, 10);
+      const key = row.employee.employee_code + '__' + date;
+      const entry = scheduledByDay.get(key);
+      if (entry) entry.coverage.push(row);
+      else scheduledByDay.set(key, { date, employee: row.employee, coverage: [row] });
+    }
+  }
+  for (const [key, { date, employee, coverage }] of scheduledByDay) {
+    const session = scheduledSessionForDate(coverage, date);
+    const record = active.get(key);
+    if (session === 'full' || (session && workingHalfHasPunches(session, record?.inTime, record?.outTime))) {
+      approved.push({ regularised_date: date, employee });
+    }
+  }
   const customHolidayKeys = new Set<string>();
   const holidayDates = new Map<string, Set<string>>();
   const eligible = approved.filter((row) => !isWeekend(row.regularised_date));

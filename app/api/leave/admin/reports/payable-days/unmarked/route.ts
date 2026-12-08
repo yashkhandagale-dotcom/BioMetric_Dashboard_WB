@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
-import { getAttendanceExceptionsRange } from '@/lib/attendanceExceptions';
+import { getApprovedRegularisedDays, getAttendanceExceptionsRange, selectAllRows } from '@/lib/attendanceExceptions';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getFYStartYear, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
+import { getPaidLeaveLockReason } from '@/lib/leavePolicy';
+import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -17,7 +19,17 @@ interface UnmarkedItem {
   firstPunch?: string | null;
   lastPunch?: string | null;
   dayCount: number;
+  paidLeaveUnavailableReason?: string;
+  rejectedHalfDay?: boolean;
 }
+
+type RejectedHalfDay = {
+  employee_id: string;
+  exception_date: string;
+  first_punch: string | null;
+  last_punch: string | null;
+  employee: { full_name: string; employee_code: string; department: string; office: string; date_of_joining: string | null };
+};
 
 interface GroupedUnmarkedEmployee {
   employeeId: string;
@@ -39,7 +51,7 @@ interface GroupedUnmarkedEmployee {
 export async function GET(req: NextRequest) {
   try {
     const requester = await getCurrentEmployee();
-    if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+    if (!requester || (requester.role !== 'hr_super_admin')) {
       return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
     }
 
@@ -143,8 +155,66 @@ export async function GET(req: NextRequest) {
       entry.totalUnmarkedDays = Number((entry.totalUnmarkedDays + 0.5).toFixed(2));
     }
 
-    // Calculate canCoverWithPaidBalance and sort items by date
+    // A rejected attendance-linked request remains unresolved until HR records
+    // the final outcome. Prior automatic LWP records are already resolved.
+    const rejected = await selectAllRows<RejectedHalfDay>((from, to) => {
+      const query = supabase.from('attendance_exceptions')
+        .select('employee_id, exception_date, first_punch, last_punch, employee:employees!attendance_exceptions_employee_id_fkey!inner(full_name, employee_code, department, office, date_of_joining), request:leave_requests!attendance_exceptions_leave_request_id_fkey!inner(status)')
+        .eq('employee_choice', 'half_day').eq('resolution', 'pending').eq('request.status', 'rejected')
+        .eq('employee.is_deleted', false).gte('exception_date', lwpWindowStart).lte('exception_date', lwpWindowEnd);
+      if (employeeId) query.eq('employee_id', employeeId);
+      return query.order('id').range(from, to).returns<RejectedHalfDay[]>();
+    });
+    if (rejected.error) throw new Error(rejected.error.message);
+    if (rejected.data.length) {
+      const ids = [...new Set(rejected.data.map((row) => row.employee_id))];
+      const [approved, regularised] = await Promise.all([
+        selectAllRows<{ employee_id: string; start_date: string; end_date: string }>((from, to) =>
+          supabase.from('leave_requests').select('employee_id, start_date, end_date')
+            .in('employee_id', ids).in('status', ['approved', 'auto_lwp']).lte('start_date', lwpWindowEnd)
+            .gte('end_date', lwpWindowStart).order('id').range(from, to)),
+        getApprovedRegularisedDays(supabase, lwpWindowStart, lwpWindowEnd, employeeId ?? undefined),
+      ]);
+      if (approved.error || regularised.error) throw new Error('Could not check final decisions for rejected half-days.');
+      const regularisedKeys = new Set(regularised.data.map((row) => row.employee_id + '__' + row.regularised_date));
+      for (const row of rejected.data) {
+        const { employee, employee_id: id, exception_date: date } = row;
+        if ((employee.date_of_joining && date < employee.date_of_joining) || regularisedKeys.has(id + '__' + date)
+          || approved.data.some((leave) => leave.employee_id === id && leave.start_date <= date && leave.end_date >= date)) continue;
+        const group = employeeMap.get(id) ?? {
+          employeeId: id, name: employee.full_name, employeeCode: employee.employee_code,
+          department: employee.department, office: employee.office,
+          balances: balanceMap.get(id) ?? { sl: 0, cl: 0, pl: 0, totalPaid: 0 },
+          unmarkedItems: [], totalUnmarkedDays: 0, canCoverWithPaidBalance: false,
+        };
+        group.unmarkedItems.push({
+          date, kind: 'half_day', dayCount: 0.5, rejectedHalfDay: true,
+          detail: 'Half-day request rejected · Awaiting HR decision',
+          firstPunch: row.first_punch, lastPunch: row.last_punch,
+        });
+        group.totalUnmarkedDays += 0.5;
+        employeeMap.set(id, group);
+      }
+    }
+
+    const [profiles, { config }] = await Promise.all([
+      employeeMap.size > 0
+        ? supabase.from('employees').select('id, role, date_of_joining, probation_months').in('id', [...employeeMap.keys()])
+        : { data: [], error: null },
+      getLeavePolicyConfig(supabase),
+    ]);
+    if (profiles.error) throw new Error('Could not verify paid leave eligibility.');
+    const profileById = new Map((profiles.data ?? []).map((profile) => [profile.id, profile]));
     const employees = Array.from(employeeMap.values()).map((emp) => {
+      const profile = profileById.get(emp.employeeId);
+      for (const item of emp.unmarkedItems) {
+        item.paidLeaveUnavailableReason = profile
+          ? getPaidLeaveLockReason(profile, item.date, profile.probation_months ?? config.probationUnlockMonths) ?? undefined
+          : 'Could not verify paid leave eligibility.';
+        if (!item.paidLeaveUnavailableReason && Math.max(emp.balances.sl, emp.balances.cl, emp.balances.pl) < item.dayCount) {
+          item.paidLeaveUnavailableReason = 'No paid leave type has enough balance for this date.';
+        }
+      }
       emp.unmarkedItems.sort((x, y) => x.date.localeCompare(y.date));
       emp.canCoverWithPaidBalance = emp.balances.totalPaid >= emp.totalUnmarkedDays;
       return emp;
@@ -178,7 +248,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const requester = await getCurrentEmployee();
-    if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+    if (!requester || (requester.role !== 'hr_super_admin')) {
       return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
     }
 

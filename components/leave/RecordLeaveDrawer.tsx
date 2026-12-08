@@ -16,6 +16,7 @@ export default function RecordLeaveDrawer({
   presetIsHalfDay,
   presetLeaveTypeCode,
   lockHalfDay,
+  payrollDecision,
   title,
   onClose,
   onSuccess,
@@ -35,6 +36,7 @@ export default function RecordLeaveDrawer({
   // already classified as a half-day can't be recorded as a full-day
   // leave from this drawer. See RecordLeaveForm's lockHalfDay prop.
   lockHalfDay?: boolean;
+  payrollDecision?: 'paid' | 'lwp';
   title?: string;
   onClose: () => void;
   onSuccess: (result: SubmitResult) => void;
@@ -91,6 +93,7 @@ export default function RecordLeaveDrawer({
             presetIsHalfDay={presetIsHalfDay}
             presetLeaveTypeCode={presetLeaveTypeCode}
             lockHalfDay={lockHalfDay}
+            payrollDecision={payrollDecision}
             onSuccess={handleFormSuccess}
           />
         </div>
