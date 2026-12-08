@@ -215,22 +215,29 @@ export default function PayableDaysReportPage() {
   const [regularisationError, setRegularisationError] = useState<string | null>(null);
   const [regularisationMessage, setRegularisationMessage] = useState<string | null>(null);
   const [regularising, setRegularising] = useState(false);
+  const [bulkRange, setBulkRange] = useState<{ from: string; to: string } | null>(null);
 
   async function regulariseDay(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!regulariseFor || !regularisationReason.trim() || regularising) return;
+    const target = bulkRange && reviewEmployee
+      ? { employeeId: reviewEmployee.employeeId, ...bulkRange }
+      : regulariseFor;
+    if (!target || !regularisationReason.trim() || regularising) return;
     setRegularising(true);
     setRegularisationError(null);
     try {
-      const response = await fetch('/api/leave/regularisations', {
+      const response = await fetch(bulkRange ? '/api/leave/admin/reports/payable-days/regularise-range' : '/api/leave/regularisations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...regulariseFor, reason: regularisationReason.trim() }),
+        body: JSON.stringify({ ...target, reason: regularisationReason.trim() }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not regularise this day.');
-      setRegularisationMessage(`${regulariseFor.date} marked as Regularised.`);
+      setRegularisationMessage(bulkRange
+        ? `${result.count} working day(s) regularised. ${result.skipped} day(s) skipped.`
+        : `${regulariseFor?.date} marked as Regularised.`);
       setRegulariseFor(null);
+      setBulkRange(null);
       invalidatePayableDays();
       setHasGenerated(true);
       void fetchUnmarkedReport(reviewEmployee?.employeeId);
@@ -274,6 +281,7 @@ export default function PayableDaysReportPage() {
     if (regularising) return;
     unmarkedRequest.current?.abort();
     setRegulariseFor(null);
+    setBulkRange(null);
     setShowUnmarkedModal(false);
   }
 
@@ -1062,6 +1070,49 @@ export default function PayableDaysReportPage() {
               </button>
             </div>
 
+            {reviewEmployee && (
+              <div className="space-y-3 border-b border-[var(--border)] px-6 py-3">
+                <button
+                  type="button"
+                  aria-expanded={bulkRange !== null}
+                  disabled={regularising}
+                  onClick={() => {
+                    setRegulariseFor(null);
+                    setRegularisationError(null);
+                    setRegularisationMessage(null);
+                    setRegularisationReason('');
+                    setBulkRange(bulkRange ? null : { from: '', to: '' });
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-50"
+                >
+                  <CalendarCheck size={14} aria-hidden="true" />
+                  Bulk Regularise
+                </button>
+                {bulkRange && (
+                  <form onSubmit={regulariseDay} className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)]/50 p-3 text-xs">
+                    <p className="text-[var(--text-muted)]">
+                      Regularise working days for {reviewEmployee.name}. Weekly offs, holidays, full-day leave, and already regularised days are skipped.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="font-medium">From
+                        <input required type="date" value={bulkRange.from} max={bulkRange.to || undefined} onChange={(event) => setBulkRange({ ...bulkRange, from: event.target.value })} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
+                      </label>
+                      <label className="font-medium">To
+                        <input required type="date" value={bulkRange.to} min={bulkRange.from || undefined} onChange={(event) => setBulkRange({ ...bulkRange, to: event.target.value })} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
+                      </label>
+                    </div>
+                    <label className="block font-medium">Reason
+                      <textarea required rows={2} placeholder="Office trip or client visit" value={regularisationReason} onChange={(event) => setRegularisationReason(event.target.value)} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
+                    </label>
+                    {regularisationError && <p role="alert" className="text-rose-600 dark:text-rose-300">{regularisationError}</p>}
+                    <button type="submit" disabled={regularising || !bulkRange.from || !bulkRange.to || !regularisationReason.trim()} className="rounded-lg bg-[var(--accent)] px-3 py-1.5 font-semibold text-white disabled:opacity-50">
+                      {regularising ? 'Regularising…' : 'Regularise Date Range'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
             {/* Quick Metrics Bar */}
             {!reviewEmployee && unmarkedData && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3.5 border-b border-[var(--border)] bg-[var(--bg-surface)]/40 text-xs">
@@ -1231,6 +1282,7 @@ export default function PayableDaysReportPage() {
                               disabled={regularising}
                               aria-expanded={regulariseFor?.employeeId === emp.employeeId && regulariseFor.date === item.date}
                               onClick={() => {
+                                setBulkRange(null);
                                 setRegulariseFor({ employeeId: emp.employeeId, date: item.date });
                                 setRegularisationReason('');
                                 setRegularisationError(null);
