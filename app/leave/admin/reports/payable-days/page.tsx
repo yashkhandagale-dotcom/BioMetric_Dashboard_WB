@@ -210,6 +210,36 @@ export default function PayableDaysReportPage() {
     date: string;
     isHalfDay?: boolean;
   } | null>(null);
+  const [regulariseFor, setRegulariseFor] = useState<{ employeeId: string; date: string } | null>(null);
+  const [regularisationReason, setRegularisationReason] = useState('');
+  const [regularisationError, setRegularisationError] = useState<string | null>(null);
+  const [regularisationMessage, setRegularisationMessage] = useState<string | null>(null);
+  const [regularising, setRegularising] = useState(false);
+
+  async function regulariseDay(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!regulariseFor || !regularisationReason.trim() || regularising) return;
+    setRegularising(true);
+    setRegularisationError(null);
+    try {
+      const response = await fetch('/api/leave/regularisations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...regulariseFor, reason: regularisationReason.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not regularise this day.');
+      setRegularisationMessage(`${regulariseFor.date} marked as Regularised.`);
+      setRegulariseFor(null);
+      invalidatePayableDays();
+      setHasGenerated(true);
+      void fetchUnmarkedReport(reviewEmployee?.employeeId);
+    } catch (error) {
+      setRegularisationError(error instanceof Error ? error.message : 'Could not regularise this day.');
+    } finally {
+      setRegularising(false);
+    }
+  }
 
   async function fetchUnmarkedReport(employeeId?: string) {
     unmarkedRequest.current?.abort();
@@ -234,13 +264,16 @@ export default function PayableDaysReportPage() {
   }
 
   function openUnmarkedReview(employee: Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null = null) {
+    setRegularisationMessage(null);
     setReviewEmployee(employee);
     setShowUnmarkedModal(true);
     void fetchUnmarkedReport(employee?.employeeId);
   }
 
   function closeUnmarkedReview() {
+    if (regularising) return;
     unmarkedRequest.current?.abort();
+    setRegulariseFor(null);
     setShowUnmarkedModal(false);
   }
 
@@ -1162,8 +1195,9 @@ export default function PayableDaysReportPage() {
                         {emp.unmarkedItems.map((item, idx) => (
                           <div
                             key={`${emp.employeeId}-${item.date}-${idx}`}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 text-xs gap-2 hover:bg-[var(--bg-elevated)]/50 transition-colors"
+                            className="space-y-2 p-2.5 text-xs hover:bg-[var(--bg-elevated)]/50 transition-colors"
                           >
+                            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
                             <div className="flex items-center gap-2.5">
                               <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
                                 item.kind === 'absent'
@@ -1176,6 +1210,7 @@ export default function PayableDaysReportPage() {
                               <span className="text-[11px] text-[var(--text-muted)]">{item.detail}</span>
                             </div>
 
+                            <div className="flex flex-wrap gap-2">
                             <button
                               type="button"
                               onClick={() => {
@@ -1191,6 +1226,46 @@ export default function PayableDaysReportPage() {
                               <CalendarCheck size={12} />
                               <span>Record Leave</span>
                             </button>
+                            <button
+                              type="button"
+                              disabled={regularising}
+                              aria-expanded={regulariseFor?.employeeId === emp.employeeId && regulariseFor.date === item.date}
+                              onClick={() => {
+                                setRegulariseFor({ employeeId: emp.employeeId, date: item.date });
+                                setRegularisationReason('');
+                                setRegularisationError(null);
+                                setRegularisationMessage(null);
+                              }}
+                              className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-50"
+                            >
+                              Regularise Day
+                            </button>
+                            </div>
+                            </div>
+                            {regulariseFor?.employeeId === emp.employeeId && regulariseFor.date === item.date && (
+                              <form onSubmit={regulariseDay} className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)]/50 p-3">
+                                <p className="text-[var(--text-muted)]">Counts as present for payroll and preserves the recorded punches and leave balances.</p>
+                                <label className="block font-medium text-[var(--text-primary)]">
+                                  Reason for regularising {emp.name} on {item.date}
+                                  <textarea
+                                    required
+                                    rows={2}
+                                    value={regularisationReason}
+                                    onChange={(event) => setRegularisationReason(event.target.value)}
+                                    className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2"
+                                  />
+                                </label>
+                                {regularisationError && <p role="alert" className="text-rose-600 dark:text-rose-300">{regularisationError}</p>}
+                                <div className="flex flex-wrap gap-2">
+                                  <button type="submit" disabled={regularising || !regularisationReason.trim()} className="rounded-lg bg-[var(--accent)] px-3 py-1.5 font-semibold text-white disabled:opacity-50">
+                                    {regularising ? 'Regularising…' : 'Confirm Regularisation'}
+                                  </button>
+                                  <button type="button" disabled={regularising} onClick={() => setRegulariseFor(null)} className="rounded-lg border border-[var(--border)] px-3 py-1.5 font-semibold disabled:opacity-50">
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -1203,7 +1278,9 @@ export default function PayableDaysReportPage() {
             {/* Modal Footer */}
             <div className="flex items-center justify-between px-6 py-3 border-t border-[var(--border)] bg-[var(--bg-elevated)]/60 text-xs">
               <span className="text-[var(--text-muted)]">
-                Unmarked leaves without approved leave are automatically treated as LWP in Payable Days export.
+                {regularisationMessage
+                  ? <span role="status" className="font-medium text-emerald-700 dark:text-emerald-300">{regularisationMessage}</span>
+                  : 'Unresolved absences are deducted in Payable Days. Record leave for time off or regularise the day for approved work.'}
               </span>
               <button
                 type="button"
