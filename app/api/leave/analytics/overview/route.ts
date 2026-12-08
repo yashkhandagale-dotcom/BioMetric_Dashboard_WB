@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { selectAllRows } from '@/lib/attendanceExceptions';
@@ -109,6 +110,7 @@ export async function GET(req: NextRequest) {
       (supabase
         .from('employees')
         .select('id, department, office, employment_status, is_deleted')
+        .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .eq('is_deleted', false) as any)
         .range(from, to)
     );

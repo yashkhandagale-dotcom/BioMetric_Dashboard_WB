@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -96,6 +97,7 @@ export async function POST(req: NextRequest) {
     .from('employees')
     .select('id, employee_code, full_name, department, office')
     .in('id', employee_ids)
+    .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
     .neq('employment_status', 'exited');
 
   if (empError) {

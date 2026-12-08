@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
   if (managed && !managed.employeeIds.length) return NextResponse.json({ rows: [] });
   const [participants, coverage] = await Promise.all([
     selectAllRows<Participant>((from, to) => {
-      const query = db.from('employees').select('id, employee_code, full_name, department, office, date_of_joining').eq('is_deleted', false);
+      const query = db.from('employees').select('id, employee_code, full_name, department, office, date_of_joining').eq('is_deleted', false).neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE);
       if (managed) query.in('id', managed.employeeIds);
       if (actor.role === 'lead') query.eq('reporting_lead_id', actor.id);
       const office = params.get('office');

@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '../adminAccount';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getFYStartYear } from './fyHelpers';
 
@@ -126,6 +127,7 @@ export async function getEmployeeBalancesByFY(
     if ((row.employees as any).employment_status === 'exited') continue;
     const name = (row.employees.full_name || '').trim();
     const empCode = (row.employees.employee_code || '').trim();
+    if (empCode === ADMINISTRATIVE_EMPLOYEE_CODE) continue;
     if (!name || name.toLowerCase() === empCode.toLowerCase() || !/[a-zA-Z]/.test(name)) continue;
 
     const key = row.employee_id;

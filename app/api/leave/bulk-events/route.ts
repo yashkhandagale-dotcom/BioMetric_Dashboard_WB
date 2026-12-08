@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -84,6 +85,12 @@ export async function POST(req: NextRequest) {
   if (targetIds.size === 0) {
     return NextResponse.json({ error: 'No employees matched the given office/employee_ids' }, { status: 400 });
   }
+
+  const { data: admin, error: adminError } = await service.from('employees')
+    .select('id').eq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE).maybeSingle();
+  if (adminError) return NextResponse.json({ error: 'Could not verify event participants.' }, { status: 500 });
+  if (admin) targetIds.delete(admin.id);
+  if (targetIds.size === 0) return NextResponse.json({ error: 'No employee participants matched.' }, { status: 400 });
 
   const dates = expandDateRange(start_date, end_date);
 

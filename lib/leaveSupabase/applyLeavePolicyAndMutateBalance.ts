@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '../adminAccount';
 import { createLeaveServiceClient } from './server';
 import { TrackerLeaveTypeCode } from './leaveTypeMap';
 import { checkCombiningLeaves, getAutoLwpConversionReason, EmployeeForConversionCheck } from '../leavePolicy';
@@ -246,6 +247,7 @@ export async function previewLeavePolicy(
     .from('employees')
     .select('id, office, role, date_of_joining, employment_status, date_of_exit, notice_period_days, probation_months')
     .eq('id', employeeId)
+    .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
     .single();
   if (empError || !employee) {
     return { totalDays, notes: [], wouldBeLwp: false, currentBalance: null, error: 'Could not load employee record.' };
@@ -383,6 +385,7 @@ async function createAndMaybeApprove(
     .from('employees')
     .select('id, employee_code, office, full_name, role, date_of_joining, employment_status, date_of_exit, notice_period_days, probation_months')
     .eq('id', employeeId)
+    .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
     .single();
   if (empError || !employee) {
     return {

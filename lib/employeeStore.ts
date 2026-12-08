@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from './adminAccount';
 import { useEffect, useState } from 'react';
 import { AttendanceRecord } from './types';
 import { createClient } from './supabase/client';
@@ -275,6 +276,7 @@ export async function ensureEmployeesFromAttendance(
 
   const rows = Array.from(seen.entries())
     .filter(([employeeCode, e]) => {
+      if (employeeCode === ADMINISTRATIVE_EMPLOYEE_CODE) return false;
       // 1. Skip if already deleted/ignored by HR
       if (directory.get(employeeCode)?.isDeleted) return false;
       // 2. Skip ghost rows: empty name, purely numeric name, or name identical to employee code
@@ -330,6 +332,7 @@ export function getAllKnownDepartments(records: AttendanceRecord[]): string[] {
 export function applyEmployeeDirectory(records: AttendanceRecord[]): AttendanceRecord[] {
   const next: AttendanceRecord[] = [];
   for (const r of records) {
+    if (r.employeeCode === ADMINISTRATIVE_EMPLOYEE_CODE) continue;
     const entry = directory.get(r.employeeCode);
     if (entry?.isDeleted) continue; // dropped everywhere — KPIs, charts, tables, exports
 

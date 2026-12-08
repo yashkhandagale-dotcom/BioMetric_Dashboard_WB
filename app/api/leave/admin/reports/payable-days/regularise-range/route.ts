@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextResponse } from 'next/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { insertLeaveNotification } from '@/lib/leaveSupabase/notifyLeaveEvent';
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
 
   const db = createLeaveServiceClient();
   const { data: employee, error: employeeError } = await db.from('employees').select('office')
-    .eq('id', employeeId).eq('is_deleted', false).maybeSingle();
+    .eq('id', employeeId).neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE).eq('is_deleted', false).maybeSingle();
   if (employeeError || !employee) return NextResponse.json({ error: 'Could not find this employee.' }, { status: 404 });
 
   const [holidays, approved, regularised] = await Promise.all([

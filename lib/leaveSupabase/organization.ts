@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '../adminAccount';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cache } from 'react';
 
@@ -44,6 +45,7 @@ export async function getDepartmentsWithManagers(
     if ((e as any).is_deleted) continue;
     const name = (e.full_name || '').trim();
     const code = (e.employee_code || '').trim();
+    if (code === ADMINISTRATIVE_EMPLOYEE_CODE) continue;
     if (!name || name.toLowerCase() === code.toLowerCase() || !/[a-zA-Z]/.test(name)) continue;
     if (!e.department || e.role !== 'employee') continue;
     const list = leadIdsByDept.get(e.department) ?? [];
@@ -297,6 +299,7 @@ export async function getReportingHierarchy(
   const validAllEmployees = (allEmployees ?? []).filter((e) => {
     const name = (e.full_name || '').trim();
     const code = (e.employee_code || '').trim();
+    if (code === ADMINISTRATIVE_EMPLOYEE_CODE) return false;
     return name && name.toLowerCase() !== code.toLowerCase() && /[a-zA-Z]/.test(name);
   });
 
@@ -381,6 +384,7 @@ export async function getOrgTree(
     if ((r as any).is_deleted) return false;
     const name = (r.full_name || '').trim();
     const code = (r.employee_code || '').trim();
+    if (code === ADMINISTRATIVE_EMPLOYEE_CODE) return false;
     if (!name || name.toLowerCase() === code.toLowerCase() || !/[a-zA-Z]/.test(name)) return false;
     return true;
   });

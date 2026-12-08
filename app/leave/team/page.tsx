@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
@@ -65,6 +66,7 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
         .from('employees')
         .select('id, full_name, employee_code, department, office')
         .in('id', employeeIds)
+        .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .eq('is_deleted', false)
         .neq('employment_status', 'exited')
         .order('full_name');
@@ -76,6 +78,7 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
       .from('employees')
       .select('id, full_name, employee_code, department, office')
       .eq('reporting_lead_id', employee?.id ?? '')
+      .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
       .eq('is_deleted', false)
       .neq('employment_status', 'exited')
       .order('full_name');

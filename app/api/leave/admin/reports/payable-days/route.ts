@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -126,6 +127,7 @@ async function handleReport(req: NextRequest) {
   const { data: employees, error: empErr } = await supabase
     .from('employees')
     .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, date_of_exit, is_deleted')
+    .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
     .eq('is_deleted', false)
     .order('full_name', { ascending: true });
 

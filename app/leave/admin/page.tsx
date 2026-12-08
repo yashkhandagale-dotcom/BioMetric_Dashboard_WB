@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getFYStartYear, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
@@ -59,6 +60,7 @@ export default async function LeaveAdminHome() {
       .select(
         'id, employee_code, full_name, department, office, role, employment_status, notice_period_days, date_of_joining, probation_months, reporting_lead_id, reporting_manager_id, auth_user_id, email, auth_provider, last_login_at, is_deleted'
       )
+      .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
       .eq('is_deleted', false)
       .neq('employment_status', 'exited')
       .order('full_name'),

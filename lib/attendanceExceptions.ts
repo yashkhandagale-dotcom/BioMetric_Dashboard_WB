@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from './adminAccount';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { durationToMinutes, isPunchlessWeekend, isPunchTimeValid } from './parseCSV';
 import { isAbsent, isPresent, isWeeklyOff, isMissedPunchOut } from './useDashboardData';
@@ -367,6 +368,7 @@ export async function getAttendanceExceptions(
       supabase
         .from('employees')
         .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, is_deleted')
+        .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .neq('employment_status', 'exited')
         .eq('is_deleted', false)
         .range(from, to)
@@ -513,6 +515,7 @@ export async function getAttendanceExceptionsRange(
       supabase
         .from('employees')
         .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, is_deleted')
+        .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .neq('employment_status', 'exited')
         .eq('is_deleted', false)
         .range(from, to)

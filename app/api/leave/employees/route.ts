@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { createServiceClient as createDashboardServiceClient } from '@/lib/supabase/server';
@@ -27,6 +28,7 @@ export async function GET(req: NextRequest) {
     let query = sessionClient
       .from('employees')
       .select('id, full_name, employee_code, role, department, office, email, auth_user_id, is_deleted, employment_status')
+      .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
       .eq('is_deleted', false)
       .order('full_name');
     if (!includeExited) query = query.neq('employment_status', 'exited');

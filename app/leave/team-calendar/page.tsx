@@ -1,3 +1,4 @@
+import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { CalendarCheck, CalendarDays, Users } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { selectAllRows } from '@/lib/attendanceExceptions';
@@ -48,6 +49,7 @@ export default async function TeamCalendarPage() {
         .gte('end_date', today)
         .neq('employee_id', employee.id)
         .eq('teammate.is_deleted', false)
+        .neq('teammate.employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .neq('teammate.employment_status', 'exited');
 
       if (!allOffices) {
