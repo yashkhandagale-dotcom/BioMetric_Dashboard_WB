@@ -178,57 +178,6 @@ async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEvent): Pro
 }
 
 // ---------------------------------------------------------------------
-// Shared debit helper — the "debit, and if the balance is insufficient
-// fall back to LWP" logic that both the hr_manual create path and the
-// manager_approval path need. Previously only lived inline in
-// app/api/leave/employees/requests/route.ts; centralizing it here means
-// manager_approval doesn't have to duplicate it once that route exists.
-// ---------------------------------------------------------------------
-async function debitWithLwpFallback(
-  service: SupabaseClient,
-  leaveRequestId: string,
-  currentLeaveType: LeaveTypeRow
-): Promise<{
-  error: { message: string } | null;
-  convertedToLwp: boolean;
-  finalLeaveType?: LeaveTypeRow;
-  note?: string;
-}> {
-  const { error: debitError } = await service.rpc('fn_debit_leave_on_approval', {
-    p_leave_request_id: leaveRequestId,
-  });
-  if (!debitError) return { error: null, convertedToLwp: false };
-  if (currentLeaveType.code === 'LWP') return { error: debitError, convertedToLwp: false };
-
-  const { data: lwpType, error: lwpError } = await service
-    .from('leave_types')
-    .select('id, code, requires_certificate_after_days')
-    .eq('code', 'LWP')
-    .single();
-  if (lwpError || !lwpType) return { error: debitError, convertedToLwp: false };
-
-  const { error: retypeError } = await service
-    .from('leave_requests')
-    .update({
-      leave_type_id: lwpType.id,
-      is_lwp_override: true,
-      lwp_override_reason: `Insufficient ${currentLeaveType.code} balance at time of recording — auto-converted to LWP.`,
-    })
-    .eq('id', leaveRequestId);
-  if (retypeError) return { error: debitError, convertedToLwp: false };
-
-  const retry = await service.rpc('fn_debit_leave_on_approval', { p_leave_request_id: leaveRequestId });
-  if (retry.error) return { error: retry.error, convertedToLwp: false };
-
-  return {
-    error: null,
-    convertedToLwp: true,
-    finalLeaveType: lwpType as LeaveTypeRow,
-    note: `Insufficient ${currentLeaveType.code} balance — recorded as LWP instead.`,
-  };
-}
-
-// ---------------------------------------------------------------------
 // previewLeavePolicy — dry run of the exact checks createAndMaybeApprove
 // runs (SL certificate note, PL notice-tier shortfall, combining-leaves
 // adjacency, probation/notice-period auto-LWP, and — new here — a
@@ -367,7 +316,10 @@ export async function previewLeavePolicy(
   let currentBalance: number | null = null;
   if (!wouldBeLwp && leaveType.code !== 'LWP') {
     const fyStartYear = fyStartYearForDate(startDate);
-    const { rows: balanceRows } = await getEmployeeBalancesByFY(service, fyStartYear, employeeId);
+    const { rows: balanceRows, error: balanceError } = await getEmployeeBalancesByFY(service, fyStartYear, employeeId);
+    if (balanceError) {
+      return { totalDays, notes, wouldBeLwp, currentBalance: null, error: 'Could not load the employee’s leave balance.' };
+    }
     const row = balanceRows?.[0];
     currentBalance = row?.[leaveType.code as 'SL' | 'CL' | 'PL'] ?? 0;
     if (currentBalance < totalDays) {
@@ -506,6 +458,13 @@ async function createAndMaybeApprove(
     );
   }
   if (autoLwpReason) {
+    if (source === 'hr_manual') {
+      return {
+        requestId: null,
+        violation: { type: 'debit_failed', reason: `${autoLwpReason} Select Leave Without Pay to record this entry.` },
+        convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
+      };
+    }
     const { data: lwpType, error: lwpFetchError } = await service
       .from('leave_types')
       .select('id, code, requires_certificate_after_days')
@@ -580,29 +539,20 @@ async function createAndMaybeApprove(
     policyNotes.push(`Biometric attendance adjusted this leave from ${attendanceReconciliation.previousTotal} to ${attendanceReconciliation.totalDays} day(s). Short-day date(s): ${attendanceReconciliation.shortDates.join(', ')}.`);
   }
 
-  // hr_manual — S1-1: debit the balance atomically.
-  // fn_debit_leave_on_approval() raises when the requested paid type
-  // (SL/CL/PL) doesn't have enough balance. Per spec, that is never a
-  // hard rejection: the entry is auto-converted to LWP (which draws from
-  // no pool, so it always succeeds) and the caller is told why. Only a
-  // genuine second failure (e.g. no LWP balance row provisioned at all)
-  // falls back to rejecting and undoing the insert.
-  let finalLeaveType = leaveTypeForInsert;
-  let convertedToLwp = false;
+  // The debit checks the balance for the attendance-adjusted duration.
+  const finalLeaveType = leaveTypeForInsert;
+  const convertedToLwp = autoLwpTypeRow !== null;
 
-  const debitOutcome = await debitWithLwpFallback(service, created.id, finalLeaveType);
-  if (debitOutcome.error) {
+  const { error: debitError } = await service.rpc('fn_debit_leave_on_approval', {
+    p_leave_request_id: created.id,
+  });
+  if (debitError) {
     await service.from('leave_requests').delete().eq('id', created.id);
     return {
       requestId: null,
-      violation: { type: 'debit_failed', reason: debitOutcome.error.message },
+      violation: { type: 'debit_failed', reason: debitError.message },
       convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
     };
-  }
-  if (debitOutcome.convertedToLwp) {
-    finalLeaveType = debitOutcome.finalLeaveType!;
-    convertedToLwp = true;
-    policyNotes.push(debitOutcome.note!);
   }
 
   // S1-3: synthetic approval_steps row so the audit trail reads

@@ -1,31 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
-import { applyLeavePolicyAndMutateBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
+import { applyLeavePolicyAndMutateBalance, previewLeavePolicy } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 
 const VALID_CODES: TrackerLeaveTypeCode[] = ['SL', 'CL', 'PL', 'LWP'];
 
-// This route is the one and only place a leave gets recorded by HR
-// directly (source='hr_manual', status='approved' from the start — no
-// approval_steps chain actually runs). D2-4: request/response contract
-// is unchanged from Day 2.
-//
-// Refactor (see PROGRESS.md, "Consolidate the leave-balance write
-// path"): every side effect this route used to run inline — policy
-// checks (lib/leavePolicy.ts), the leave_requests insert, the balance
-// debit (with its insufficient-balance -> LWP fallback), and the
-// synthetic approval_steps audit row — now lives in
-// lib/leaveSupabase/applyLeavePolicyAndMutateBalance.ts instead, so a
-// future employee self-apply / manager-approval route can reuse the
-// exact same write path (source: 'self_apply' / 'manager_approval')
-// rather than re-deriving it. This route now only does request-shape
-// validation and reshapes the shared function's result back into the
-// exact JSON contract this route already had — no behavior change for
-// HR's existing manual-entry flow (verified in PROGRESS.md with real
-// before/after balance numbers).
-//
-// RecordLeaveForm.tsx needed no changes for this refactor: it only ever
-// talks to this route's request/response contract, which is unchanged.
+// HR Super Admin can preview balances or record approved leave here.
 export async function POST(req: NextRequest) {
   const sessionClient = await createLeaveClient();
   const { data: { user } } = await sessionClient.auth.getUser();
@@ -39,11 +19,8 @@ export async function POST(req: NextRequest) {
     .eq('auth_user_id', user.id)
     .maybeSingle();
   if (actingEmployee?.role !== 'hr_super_admin') {
-  return NextResponse.json(
-    { error: 'You do not have permission to record leave.' },
-    { status: 403 }
-  );
-}
+    return NextResponse.json({ error: 'You do not have permission to record leave.' }, { status: 403 });
+  }
 
   const body = await req.json();
   const {
@@ -55,6 +32,7 @@ export async function POST(req: NextRequest) {
     half_day_session,
     reason,
     action_plan,
+    preview,
   }: {
     employee_id?: string;
     leave_type_code?: string;
@@ -68,9 +46,10 @@ export async function POST(req: NextRequest) {
     // is backward compatible: omitted (as today) behaves identically to
     // before (stored as null).
     action_plan?: string;
+    preview?: boolean;
   } = body;
 
-  if (!employee_id || !leave_type_code || !start_date || !reason) {
+  if (!employee_id || !leave_type_code || !start_date || (preview !== true && !reason?.trim())) {
     return NextResponse.json(
       { error: 'Missing required fields: employee_id, leave_type_code, start_date, reason' },
       { status: 400 }
@@ -78,6 +57,16 @@ export async function POST(req: NextRequest) {
   }
   if (!VALID_CODES.includes(leave_type_code as TrackerLeaveTypeCode)) {
     return NextResponse.json({ error: `leave_type_code must be one of ${VALID_CODES.join(', ')}` }, { status: 400 });
+  }
+  if (preview === true) {
+    const result = await previewLeavePolicy({
+      employeeId: employee_id,
+      leaveTypeCode: leave_type_code as TrackerLeaveTypeCode,
+      startDate: start_date,
+      endDate: end_date,
+      isHalfDay: !!is_half_day,
+    });
+    return NextResponse.json(result, { status: result.error ? 400 : 200 });
   }
   if (is_half_day && half_day_session !== 'AM' && half_day_session !== 'PM') {
     return NextResponse.json({ error: 'half_day_session (AM or PM) is required when is_half_day is true' }, { status: 400 });
@@ -105,7 +94,7 @@ export async function POST(req: NextRequest) {
     endDate: end_date ?? null,
     isHalfDay: !!is_half_day,
     halfDaySession: is_half_day ? half_day_session : undefined,
-    reason,
+    reason: reason!,
     actionPlan: action_plan,
     source: 'hr_manual',
     actingEmployeeId: hrEmployeeId,

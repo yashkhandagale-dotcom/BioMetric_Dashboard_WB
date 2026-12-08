@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { calculateEndDateFromWorkingDays, calculateWorkingDays } from '@/lib/workingDaysCalculator';
 import { formatOrdinalDateRange, DATE_INPUT_MIN, DATE_INPUT_MAX, sanitizeDateString } from '@/lib/dateFormat';
 import { Calendar } from 'lucide-react';
+import type { PreviewLeavePolicyResult } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 
 type EmployeeOption = { id: string; full_name: string; employee_code: string };
 
@@ -35,8 +36,6 @@ export type SubmitResult = {
 //      can trigger a balance refresh and schedule its own auto-close,
 //      while this form still shows the confirmation/policy notes inline
 //      exactly as it did before.
-// Validation, the POST to /api/leave/employees/requests, half-day
-// handling, and the policy-notes/LWP-conversion messaging are unchanged.
 export default function RecordLeaveForm({
   presetEmployeeId,
   presetDate,
@@ -105,6 +104,46 @@ export default function RecordLeaveForm({
   const [employeesError, setEmployeesError] = useState<string | null>(null);
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const previewRequest = employeeId && startDate && (isHalfDay || endDate) && leaveTypeCode !== 'LWP'
+    ? JSON.stringify({
+      preview: true,
+      employee_id: employeeId,
+      leave_type_code: leaveTypeCode,
+      start_date: startDate,
+      end_date: isHalfDay ? startDate : endDate,
+      is_half_day: isHalfDay,
+    })
+    : null;
+  const [balancePreview, setBalancePreview] = useState<{ request: string; result: PreviewLeavePolicyResult } | null>(null);
+  const preview = balancePreview?.request === previewRequest ? balancePreview?.result : null;
+
+  useEffect(() => {
+    if (!previewRequest) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(async () => {
+      try {
+        const response = await fetch('/api/leave/employees/requests', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: previewRequest,
+          signal: controller.signal,
+        });
+        const result: PreviewLeavePolicyResult = await response.json();
+        if (!controller.signal.aborted) setBalancePreview({ request: previewRequest, result });
+      } catch {
+        if (!controller.signal.aborted) {
+          setBalancePreview({
+            request: previewRequest,
+            result: { totalDays: 0, currentBalance: null, notes: [], wouldBeLwp: false, error: 'Could not check the leave balance.' },
+          });
+        }
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [previewRequest]);
 
   useEffect(() => {
     async function load() {
@@ -199,6 +238,7 @@ export default function RecordLeaveForm({
     }
 
     setResult(body);
+    setBalancePreview(null);
     setStartDate('');
     setEndDate('');
     setReason('');
@@ -222,7 +262,7 @@ export default function RecordLeaveForm({
       {result && (
         <div className="space-y-2">
           <div className="bg-emerald-900/30 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs rounded-lg px-3 py-2">
-            Recorded — {result.leave_request.total_days} day(s) debited.
+            Recorded as approved · {result.leave_request.total_days} day(s).
           </div>
           {result.converted_to_lwp && (
             <div className="bg-amber-900/30 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs rounded-lg px-3 py-2">
@@ -394,6 +434,32 @@ export default function RecordLeaveForm({
           </div>
         )}
 
+        {previewRequest && (
+          <div aria-live="polite" className="rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 py-2 text-sm">
+            {!preview ? (
+              <p className="text-[var(--text-muted)]">Checking leave balance…</p>
+            ) : preview.error ? (
+              <p className="text-rose-600 dark:text-rose-300">{preview.error}</p>
+            ) : preview.wouldBeLwp ? (
+              <p className="text-amber-700 dark:text-amber-300">This leave falls under an unpaid leave policy. Select Leave Without Pay to continue.</p>
+            ) : (
+              <>
+                <p className="font-medium text-[var(--text-primary)]">
+                  {leaveTypeCode} available: {Math.max(0, preview.currentBalance ?? 0)} days
+                </p>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  {preview.totalDays} requested before attendance adjustments. The final balance is checked when you save.
+                </p>
+                {(preview.currentBalance ?? 0) < preview.totalDays && (
+                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                    The selected balance is short for the requested duration. Change the dates, select another leave type, or choose LWP if the final duration exceeds the balance.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         <div>
           <label className="block text-xs text-[var(--text-muted)] mb-1">Reason</label>
           <textarea
@@ -407,7 +473,7 @@ export default function RecordLeaveForm({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || Boolean(previewRequest && (!preview || preview.error || preview.wouldBeLwp))}
           className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors"
         >
           {loading ? 'Recording…' : 'Record Leave'}
