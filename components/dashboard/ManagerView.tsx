@@ -10,7 +10,7 @@ import {
   LeaveRecord,
 } from '@/lib/types';
 import { getThresholds, DEFAULT_THRESHOLDS } from '@/lib/settings';
-import { getUploadedMonths } from '@/lib/storage';
+import { getTeamRecords, getUploadedMonths } from '@/lib/storage';
 import { getAllLeaveRecords } from '@/lib/leaveTrackerRead';
 import { buildLeaveMap, useDashboardData, targetShiftMinutes } from '@/lib/useDashboardData';
 import DashboardShell from '@/components/dashboard/DashboardShell';
@@ -73,7 +73,7 @@ export interface ManagerViewProps {
 }
 
 export default function ManagerView({
-  records,
+  records: sharedRecords,
   teamMode,
   teamCodes,
   managedDepartments,
@@ -87,9 +87,31 @@ export default function ManagerView({
 
   // Filtering states
   const [selectedTeam, setSelectedTeam] = useState<string>('all');
-  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [datePreset, setDatePreset] = useState<DatePreset>(teamMode ? 'this_month' : 'all');
   const [customFrom, setCustomFrom] = useState<string>('');
   const [customTo, setCustomTo] = useState<string>('');
+  const [teamAttendance, setTeamAttendance] = useState<{ key: string; records: AttendanceRecord[]; error?: string } | null>(null);
+  const effectiveDateRange = useMemo(() => datePreset === 'custom'
+    ? { from: customFrom || null, to: customTo || null }
+    : getDateRangeForPreset(datePreset), [datePreset, customFrom, customTo]);
+  const teamKey = JSON.stringify([teamCodes ?? [], effectiveDateRange.from, effectiveDateRange.to]);
+  const currentAttendance = teamAttendance?.key === teamKey ? teamAttendance : null;
+  const waitingForDates = teamMode && datePreset === 'custom'
+    && (!customFrom || !customTo || customFrom > customTo);
+  const loadingAttendance = teamMode && !teamError && !waitingForDates && Boolean(teamCodes?.length) && !currentAttendance;
+  const records = useMemo(() => teamMode ? currentAttendance?.records ?? [] : sharedRecords, [teamMode, currentAttendance, sharedRecords]);
+  const attendanceError = teamError ?? currentAttendance?.error;
+
+  useEffect(() => {
+    if (!teamMode || !teamCodes?.length || teamError || waitingForDates) return;
+    let cancelled = false;
+    getTeamRecords(teamCodes, effectiveDateRange).then((data) => {
+      if (!cancelled) setTeamAttendance({ key: teamKey, records: data });
+    }).catch(() => {
+      if (!cancelled) setTeamAttendance({ key: teamKey, records: [], error: 'Could not load attendance for this date range.' });
+    });
+    return () => { cancelled = true; };
+  }, [teamMode, teamCodes, teamError, waitingForDates, effectiveDateRange, teamKey]);
 
   // Managers/leads land here (team mode) with a real session, so they need a
   // way to sign out — this view never passed onSignOut to DashboardShell, so
@@ -113,10 +135,13 @@ export default function ManagerView({
   }, [teamMode]);
 
   useEffect(() => {
-    if (!records || records.length === 0) return;
+    if (!records.length) return;
+    let cancelled = false;
     const monthKeys = Array.from(new Set(records.map((r) => `${r.date.slice(0, 4)}_${r.date.slice(5, 7)}_${r.officeCode}`)));
-    if (monthKeys.length === 0) return;
-    getAllLeaveRecords(monthKeys).then(setLeaveRecords).catch(() => {});
+    getAllLeaveRecords(monthKeys).then((leaves) => {
+      if (!cancelled) setLeaveRecords(leaves);
+    }).catch(() => {});
+    return () => { cancelled = true; };
   }, [records]);
 
   const leaveMap = useMemo(() => buildLeaveMap(leaveRecords), [leaveRecords]);
@@ -132,16 +157,6 @@ export default function ManagerView({
     }
     return Array.from(depts).sort();
   }, [teamMode, managedDepartments, records]);
-
-  const effectiveDateRange = useMemo(() => {
-    if (datePreset === 'custom') {
-      return {
-        from: customFrom || null,
-        to: customTo || null,
-      };
-    }
-    return getDateRangeForPreset(datePreset);
-  }, [datePreset, customFrom, customTo]);
 
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
@@ -208,9 +223,9 @@ export default function ManagerView({
           )}
         </div>
 
-        {teamMode && teamError && (
+        {teamMode && attendanceError && (
           <div className="bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-sm font-medium rounded-xl px-4 py-3">
-            {teamError} Please refresh, and if it keeps happening contact HR.
+            {attendanceError} Please refresh, and if it keeps happening contact HR.
           </div>
         )}
         {teamMode && !teamError && (teamCodes?.length ?? 0) === 0 && (
@@ -219,7 +234,8 @@ export default function ManagerView({
             (or set you as the reporting lead on your team members) in Organization.
           </div>
         )}
-        {teamMode && !teamError && (teamCodes?.length ?? 0) > 0 && records.length === 0 && (
+        {loadingAttendance && <p role="status" className="text-sm text-[var(--text-muted)]">Loading attendance for the selected period…</p>}
+        {teamMode && !attendanceError && !loadingAttendance && !waitingForDates && (teamCodes?.length ?? 0) > 0 && records.length === 0 && (
           <div className="bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-sm rounded-xl px-4 py-3">
             You have {teamCodes!.length} team member{teamCodes!.length === 1 ? '' : 's'}, but no attendance
             records were found for them. Either no biometric data has been uploaded yet, or their employee

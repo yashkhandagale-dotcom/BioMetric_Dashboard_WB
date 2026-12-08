@@ -46,7 +46,9 @@ type HistoryRow = {
 // Server Component. All the data is still fetched once, here, server-side;
 // TeamTabs just paginates/filters the already-fetched arrays client-side
 // rather than issuing new requests per page/search.
-export default async function LeaveTeamHome() {
+export default async function LeaveTeamHome({ searchParams }: { searchParams: Promise<{ section?: string }> }) {
+  const { section } = await searchParams;
+  const activeSection = section === 'history' || section === 'roster' || section === 'regularisations' ? section : 'today';
   const employee = await getCurrentEmployee();
   const supabase = await createLeaveClient();
 
@@ -85,9 +87,10 @@ export default async function LeaveTeamHome() {
     { rows: onLeaveToday },
     { rows: regularisations },
     pendingApprovalsResult,
+    pendingRegularisationsResult,
   ] = await Promise.all([
-    getEmployeeBalancesByFY(supabase),
-    teamIds.length > 0
+    activeSection === 'roster' && teamIds.length > 0 ? getEmployeeBalancesByFY(supabase) : { rows: [] },
+    activeSection === 'history' && teamIds.length > 0
       ? selectAllRows<HistoryRow>((from, to) =>
           supabase
             .from('leave_requests')
@@ -106,10 +109,13 @@ export default async function LeaveTeamHome() {
         )
       : Promise.resolve({ data: [] as HistoryRow[], error: null }),
     teamIds.length > 0 ? getEmployeesOnLeaveToday(supabase, undefined, teamIds) : Promise.resolve({ rows: [], error: null }),
-    teamIds.length > 0 ? listRegularisationsForEmployees(supabase, teamIds) : Promise.resolve({ rows: [], error: null }),
+    activeSection === 'regularisations' && teamIds.length > 0 ? listRegularisationsForEmployees(supabase, teamIds) : { rows: [] },
     teamIds.length > 0
       ? supabase.from('leave_requests').select('id', { count: 'exact', head: true }).in('employee_id', teamIds).eq('status', 'pending')
       : Promise.resolve({ count: 0, error: null }),
+    teamIds.length > 0
+      ? supabase.from('leave_regularisations').select('id', { count: 'exact', head: true }).in('employee_id', teamIds).neq('status', 'approved')
+      : { count: 0 },
   ]);
 
   const teamBalances = balances.filter((b) => teamIds.includes(b.employeeId));
@@ -137,7 +143,7 @@ export default async function LeaveTeamHome() {
       recordedBy: r.source === 'hr_manual' ? 'HR (manual entry)' : 'Employee self-service',
     }));
 
-  const pendingRegularisations = regularisations.filter((r) => r.status !== 'approved').length;
+  const pendingRegularisations = pendingRegularisationsResult.count ?? 0;
 
   return (
     <div className="max-w-6xl mx-auto space-y-8">
@@ -180,6 +186,7 @@ export default async function LeaveTeamHome() {
       </div>
 
       <TeamTabs
+        tab={activeSection}
         onLeaveToday={onLeaveToday}
         regularisations={regularisations}
         reports={reports}

@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { CalendarCheck, Sparkles } from 'lucide-react';
+import { useMemo, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { CalendarCheck } from 'lucide-react';
 import LeaveHistoryTable, { LeaveHistoryRow } from './LeaveHistoryTable';
 import TeamRegulariseModal from './TeamRegulariseModal';
 import { formatOrdinalDate } from '@/lib/dateFormat';
@@ -178,7 +179,7 @@ function TabButton({
   active: boolean;
   dot?: 'emerald' | 'amber' | 'none';
   label: string;
-  count: number;
+  count?: number;
   onClick: () => void;
 }) {
   const dotClass = dot === 'emerald' ? 'bg-emerald-500' : dot === 'amber' ? 'bg-amber-500' : '';
@@ -194,26 +195,32 @@ function TabButton({
     >
       {dot && dot !== 'none' && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden />}
       {label}
-      <span className="text-xs text-[var(--text-muted)] tabular-nums">{count}</span>
+      {count !== undefined && <span className="text-xs text-[var(--text-muted)] tabular-nums">{count}</span>}
       {active && <span className="absolute left-0 right-0 -bottom-px h-0.5 bg-[var(--accent)] rounded-full" aria-hidden />}
     </button>
   );
 }
 
 export default function TeamTabs({
+  tab,
   onLeaveToday,
   regularisations,
   reports,
   balances,
   history,
 }: {
+  tab: TabId;
   onLeaveToday: OnLeaveTodayRow[];
   regularisations: RegularisationRow[];
   reports: RosterRow[];
   balances: BalanceRow[];
   history: LeaveHistoryRow[];
 }) {
-  const [tab, setTab] = useState<TabId>('today');
+  const router = useRouter();
+  const [loadingSection, startSectionTransition] = useTransition();
+  function setTab(next: TabId) {
+    startSectionTransition(() => router.push(next === 'today' ? '/leave/team' : `/leave/team?section=${next}`, { scroll: false }));
+  }
   const [teamRegModalOpen, setTeamRegModalOpen] = useState(false);
   const [selectedTeam, setSelectedTeam] = useState<string>('all');
 
@@ -333,12 +340,13 @@ export default function TeamTabs({
             active={tab === 'regularisations'}
             dot="amber"
             label="Recent Regularisations"
-            count={regularisations.length}
+            count={tab === 'regularisations' ? regularisations.length : undefined}
             onClick={() => setTab('regularisations')}
           />
           <TabButton active={tab === 'roster'} label="Roster & Balances" count={teamFilteredReports.length} onClick={() => setTab('roster')} />
-          <TabButton active={tab === 'history'} label="Team Leave History" count={teamFilteredHistory.length} onClick={() => setTab('history')} />
+          <TabButton active={tab === 'history'} label="Team Leave History" count={tab === 'history' ? teamFilteredHistory.length : undefined} onClick={() => setTab('history')} />
         </div>
+        {loadingSection && <span role="status" className="text-xs text-[var(--text-muted)]">Loading section…</span>}
 
         {/* Manager Action: Regularise Team Day */}
         {reports.length > 0 && (

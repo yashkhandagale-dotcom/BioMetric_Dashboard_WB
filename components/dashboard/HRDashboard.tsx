@@ -212,52 +212,43 @@ export default function HRDashboard() {
     return () => { cancelled = true; };
   }, [selectedMonthKey]);
 
-  // All records across every uploaded month — loaded on demand (when custom
-  // date filter is active) or deferred in the background after the selected
-  // month's records are loaded and rendered.
   const needsAllMonths = Boolean(dateFrom || dateTo);
+  const rangeMonths = useMemo(() => uploadedMonths.filter((month) => {
+    const key = month.year + '-' + month.month.padStart(2, '0');
+    return (!dateFrom || key >= dateFrom.slice(0, 7)) && (!dateTo || key <= dateTo.slice(0, 7));
+  }), [uploadedMonths, dateFrom, dateTo]);
+  const rangeKey = rangeMonths.map((month) => month.key).join(",");
+  const [loadedRangeKey, setLoadedRangeKey] = useState<string | null>(null);
+  const [failedRangeKey, setFailedRangeKey] = useState<string | null>(null);
+  const rangeLoading = needsAllMonths && loadedRangeKey !== rangeKey && failedRangeKey !== rangeKey;
 
   useEffect(() => {
-    if (uploadedMonths.length === 0) { setAllUploadedRecords([]); return; }
-    // Only load all uploaded months on demand (custom date filter),
-    // or defer to background after the selected month's records are loaded.
-    if (!needsAllMonths && allRecords.length === 0) return;
-
+    if (!needsAllMonths) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
-      Promise.all(uploadedMonths.map(m => getRecords(m.key))).then(async (recs) => {
+    async function loadRange() {
+      try {
+        const keys = rangeMonths.map((month) => month.key);
+        const [records, leaves] = await Promise.all([
+          Promise.all(keys.map(getRecords)),
+          keys.length ? getAllLeaveRecords(keys) : [],
+        ]);
         if (cancelled) return;
-        const flat = recs.flat();
-        setAllUploadedRecords(flat);
-
-        // Ensure leaves across all uploaded months are also loaded into leaveRecords
-        try {
-          const leaves = await getAllLeaveRecords(uploadedMonths.map(m => m.key));
-          if (!cancelled && leaves.length > 0) {
-            setLeaveRecords((prev) => {
-              const existingKeys = new Set(prev.map(p => `${p.employeeCode}__${p.date}`));
-              const merged = [...prev];
-              for (const item of leaves) {
-                const k = `${item.employeeCode}__${item.date}`;
-                if (!existingKeys.has(k)) {
-                  existingKeys.add(k);
-                  merged.push(item);
-                }
-              }
-              return merged;
-            });
-          }
-        } catch (err) {
-          console.warn('Failed to load leaves across all uploaded months:', err);
-        }
-      });
-    }, needsAllMonths ? 0 : 2500);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [uploadedMonths, needsAllMonths, allRecords.length > 0]);
+        setAllUploadedRecords(records.flat());
+        setLeaveRecords((previous) => {
+          const byDay = new Map(previous.map((row) => [row.employeeCode + "__" + row.date, row]));
+          for (const row of leaves) byDay.set(row.employeeCode + "__" + row.date, row);
+          return Array.from(byDay.values());
+        });
+        setLoadedRangeKey(rangeKey);
+        setFailedRangeKey(null);
+      } catch (err) {
+        console.warn('Could not load the selected attendance range:', err);
+        if (!cancelled) setFailedRangeKey(rangeKey);
+      }
+    }
+    void loadRange();
+    return () => { cancelled = true; };
+  }, [needsAllMonths, rangeMonths, rangeKey]);
 
   useEffect(() => {
     function handler(e: Event) {
@@ -589,7 +580,7 @@ export default function HRDashboard() {
     // employee needs their records actually REMOVED from the pool, which a
     // merge-by-key update can't do (it only ever adds/updates keys, never
     // drops ones that no longer come back from getRecords()).
-    const uRecs = (await Promise.all(uploadedMonths.map(m => getRecords(m.key)))).flat();
+    const uRecs = needsAllMonths ? (await Promise.all(rangeMonths.map(m => getRecords(m.key)))).flat() : [];
     setAllUploadedRecords(uRecs);
 
     if (!selectedMonthKey) return;
@@ -611,17 +602,7 @@ export default function HRDashboard() {
     showToast('success', 'Thresholds updated.');
   }
 
-  // All uploaded records across ALL months — this is ALWAYS the source of truth.
-  // The month dropdown only controls which holidays/leaves/office context to load.
-  // The date range (dateFrom/dateTo) windows into this pool.
-  // When no date range is set, we default to showing only the selected month's records
-  // so the default view still feels "per month" without requiring the user to set dates.
-  // (allUploadedRecords is populated by the useEffect above, keyed off uploadedMonths.)
-
-  // Effective record pool for the dashboard:
-  // - If user has set a date range and all months are loaded → use all records across all months
-  // - Otherwise → use selected month's records (fast startup default per-month view)
-  const recordPool = (dateFrom || dateTo) && allUploadedRecords.length > 0 ? allUploadedRecords : allRecords;
+  const recordPool = needsAllMonths ? (loadedRangeKey === rangeKey && failedRangeKey !== rangeKey ? allUploadedRecords : []) : allRecords;
 
   const { kpi, employeeSummaries, dailyTrend, deptAttendance, hoursDistribution, officeAttendance, departments, offices, filteredRecords, availableDates, viewMode, dayDeptSnapshots } =
     useDashboardData(recordPool, selectedOffice, selectedDepts, [], holidays, thresholds, leaveRecords, allOfficeRecords, dateFrom, dateTo);
@@ -677,19 +658,17 @@ export default function HRDashboard() {
     return employeeSummaries;
   }, [tableFilter, employeeSummaries]);
 
-  // All dates across ALL uploaded months, memoized with efficient set + sort
   const { allAvailableDates, minAvailableDate, maxAvailableDate } = useMemo(() => {
-    const set = new Set<string>();
-    for (let i = 0; i < allUploadedRecords.length; i++) {
-      set.add(allUploadedRecords[i].date);
-    }
-    const sorted = Array.from(set).sort();
+    const sorted = Array.from(new Set(recordPool.map((row) => row.date))).sort();
+    const months = uploadedMonths.map((month) => month.year + '-' + month.month.padStart(2, '0')).sort();
+    const last = months.at(-1);
+    const monthEnd = last ? new Date(Date.UTC(Number(last.slice(0, 4)), Number(last.slice(5)), 0)).toISOString().slice(0, 10) : undefined;
     return {
       allAvailableDates: sorted,
-      minAvailableDate: sorted[0] || undefined,
-      maxAvailableDate: sorted[sorted.length - 1] || undefined,
+      minAvailableDate: months[0] ? months[0] + '-01' : sorted[0],
+      maxAvailableDate: monthEnd ?? sorted.at(-1),
     };
-  }, [allUploadedRecords]);
+  }, [recordPool, uploadedMonths]);
 
   // Steps the Single Day view to the previous/next date that actually has
   // uploaded data (skips weekends/gaps with no records rather than landing
@@ -788,7 +767,7 @@ export default function HRDashboard() {
                 </div>
 
                 {/* Quick Range Presets */}
-                {allAvailableDates.length > 0 && (
+                {minAvailableDate && maxAvailableDate && (
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       onClick={() => { setDateFrom(null); setDateTo(null); }}
@@ -811,16 +790,18 @@ export default function HRDashboard() {
                         : 'bg-[var(--bg-elevated)] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                         }`}
                     >
-                      All Uploaded ({allAvailableDates.length}d)
+                      All Uploaded
                     </button>
                   </div>
                 )}
               </div>
 
+              {rangeLoading && <p role="status" className="text-sm text-[var(--text-muted)]">Loading attendance for the selected range…</p>}
+              {needsAllMonths && failedRangeKey === rangeKey && <p role="alert" className="text-sm text-rose-600">Could not load this date range. Change the dates or refresh to try again.</p>}
               {/* ── Filter Controls Row ────────────────────────────────── */}
               <div className="flex flex-wrap items-center gap-3">
                 {/* Date range picker */}
-                {allAvailableDates.length > 0 && (
+                {minAvailableDate && maxAvailableDate && (
                   <div className="flex items-center gap-2 bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 shadow-inner">
                     <Calendar className="w-4 h-4 text-[var(--accent)] flex-shrink-0" />
                     <span className="text-[var(--text-muted)] text-xs font-medium">From:</span>

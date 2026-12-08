@@ -318,7 +318,10 @@ const TEAM_CODE_CHUNK_SIZE = 100;
 
 // Throws on failure (instead of returning []) so the caller can tell
 // "your team has no attendance data" apart from "the load failed".
-export async function getTeamRecords(employeeCodes: string[]): Promise<AttendanceRecord[]> {
+export async function getTeamRecords(
+  employeeCodes: string[],
+  dateRange?: { from: string | null; to: string | null },
+): Promise<AttendanceRecord[]> {
   if (!employeeCodes || employeeCodes.length === 0) return [];
   const supabase = createClient();
   const uniqueCodes = Array.from(new Set(employeeCodes));
@@ -329,12 +332,15 @@ export async function getTeamRecords(employeeCodes: string[]): Promise<Attendanc
   const perChunk = await Promise.all(
     chunks.map((codes) =>
       selectAllRows<Record<string, unknown>>(
-        (from, to) =>
-          supabase
+        (from, to) => {
+          const query = supabase
             .from('attendance_records')
             .select(ATTENDANCE_RECORD_SELECT_COLUMNS)
-            .in('employee_code', codes)
-            .range(from, to),
+            .in('employee_code', codes);
+          if (dateRange?.from) query.gte('date', dateRange.from);
+          if (dateRange?.to) query.lte('date', dateRange.to);
+          return query.order('date').order('id').range(from, to);
+        },
         { throwOnError: true }
       )
     )

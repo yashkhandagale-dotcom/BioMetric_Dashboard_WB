@@ -161,6 +161,7 @@ export default function PayableDaysReportPage() {
   const [clampNewJoiners, setClampNewJoiners] = useState(lastView?.clampNewJoiners ?? true);
   const [excludeExited, setExcludeExited] = useState(lastView?.excludeExited ?? false);
 
+  const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [hasGenerated, setHasGenerated] = useState(lastView?.hasGenerated ?? false);
@@ -351,8 +352,8 @@ export default function PayableDaysReportPage() {
     lwp: Number(visibleEmployees.reduce((sum, emp) => sum + emp.lwpDays, 0).toFixed(2)),
     payable: Number(visibleEmployees.reduce((sum, emp) => sum + emp.payableDays, 0).toFixed(2)),
   };
-  const filteredEmployees = useMemo(() => {
-    return visibleEmployees
+  function filterEmployees(employees: ReportEmployee[]) {
+    return employees
       .filter((emp) => {
         if (categoryFilter !== 'all' && emp.category !== categoryFilter) return false;
         if (deptFilter !== 'all' && emp.department !== deptFilter) return false;
@@ -381,7 +382,8 @@ export default function PayableDaysReportPage() {
         }
         return sortAsc ? diff : -diff;
       });
-  }, [visibleEmployees, deptFilter, categoryFilter, searchTerm, sortField, sortAsc]);
+  }
+  const filteredEmployees = filterEmployees(visibleEmployees);
 
   function handleSort(field: 'employeeCode' | 'name' | 'payableDays' | 'lwpDays') {
     if (sortField === field) {
@@ -404,56 +406,47 @@ export default function PayableDaysReportPage() {
     }
   }
 
-  async function handleExportExcel() {
-    if (!reportData || filteredEmployees.length === 0) return;
-    if (reportData.hasAttendance === false) {
-      alert('Download Blocked: Biometric attendance has not been uploaded for this month. Please upload attendance first.');
-      return;
+  async function exportFreshReport(format: 'excel' | 'csv') {
+    if (!reportData || exporting) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const response = await fetch(reportUrl, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || data.hasAttendance === false) throw new Error(data.error || 'Attendance is required before exporting.');
+      const freshReport: ReportData = data;
+      const employees = filterEmployees(freshReport.employees.filter((emp) => !exportExclusions.includes(emp.employeeId)));
+      if (!employees.length) throw new Error('No employees match the current export filters.');
+      lastReport = { key: reportKey, data: freshReport };
+      setReport(lastReport);
+      const exportRows = employees.map((emp) => ({
+        'Employee Code': emp.employeeCode,
+        'Name': emp.name,
+        'Department': emp.department,
+        'Category': emp.category === 'FF_EXITED' ? 'Full & Final (Exited)' : emp.category === 'NOTICE' ? 'Notice Period' : 'Onboard (Active)',
+        'Employment Status': emp.employmentStatus,
+        'Joining Date': emp.dateOfJoining ?? (format === 'excel' ? '—' : ''),
+        'Exit Date': emp.dateOfExit ?? (format === 'excel' ? '—' : ''),
+        'Standard Base Days': emp.standardBaseDays ?? 30,
+        'Gross Days in Month': emp.totalDaysInMonth,
+        'Approved LWP Days': emp.lwpDays,
+        'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
+        'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
+        'Net Payable Days': emp.payableDays,
+        'Notes': emp.notes || '',
+      }));
+      const period = freshReport.year + '_' + String(freshReport.month).padStart(2, '0');
+      if (format === 'excel') {
+        const label = freshReport.monthLabel.replace(/\s+/g, '_');
+        await exportRowsAsExcel(exportRows, 'Payroll_Payable_Days_' + period + '_' + label + '.xlsx', 'Payable Days ' + freshReport.monthLabel);
+      } else {
+        exportRowsAsCSV(exportRows, 'Payroll_Payable_Days_' + period + '.csv');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not export a fresh payroll report.');
+    } finally {
+      setExporting(false);
     }
-    const exportRows = filteredEmployees.map((emp) => ({
-      'Employee Code': emp.employeeCode,
-      'Name': emp.name,
-      'Department': emp.department,
-      'Category': emp.category === 'FF_EXITED' ? 'Full & Final (Exited)' : emp.category === 'NOTICE' ? 'Notice Period' : 'Onboard (Active)',
-      'Employment Status': emp.employmentStatus,
-      'Joining Date': emp.dateOfJoining ?? '—',
-      'Exit Date': emp.dateOfExit ?? '—',
-      'Standard Base Days': emp.standardBaseDays ?? 30,
-      'Gross Days in Month': emp.totalDaysInMonth,
-      'Approved LWP Days': emp.lwpDays,
-      'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
-      'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
-      'Net Payable Days': emp.payableDays,
-      'Notes': emp.notes || '',
-    }));
-    const filename = `Payroll_Payable_Days_${reportData.year}_${String(reportData.month).padStart(2, '0')}_${reportData.monthLabel.replace(/\s+/g, '_')}.xlsx`;
-    await exportRowsAsExcel(exportRows, filename, `Payable Days ${reportData.monthLabel}`);
-  }
-
-  function handleExportCSV() {
-    if (!reportData || filteredEmployees.length === 0) return;
-    if (reportData.hasAttendance === false) {
-      alert('Download Blocked: Biometric attendance has not been uploaded for this month. Please upload attendance first.');
-      return;
-    }
-    const exportRows = filteredEmployees.map((emp) => ({
-      'Employee Code': emp.employeeCode,
-      'Name': emp.name,
-      'Department': emp.department,
-      'Category': emp.category === 'FF_EXITED' ? 'Full & Final (Exited)' : emp.category === 'NOTICE' ? 'Notice Period' : 'Onboard (Active)',
-      'Employment Status': emp.employmentStatus,
-      'Joining Date': emp.dateOfJoining ?? '',
-      'Exit Date': emp.dateOfExit ?? '',
-      'Standard Base Days': emp.standardBaseDays ?? 30,
-      'Gross Days in Month': emp.totalDaysInMonth,
-      'Approved LWP Days': emp.lwpDays,
-      'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
-      'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
-      'Net Payable Days': emp.payableDays,
-      'Notes': emp.notes || '',
-    }));
-    const filename = `Payroll_Payable_Days_${reportData.year}_${String(reportData.month).padStart(2, '0')}.csv`;
-    exportRowsAsCSV(exportRows, filename);
   }
 
   // Generate Year options
@@ -492,23 +485,23 @@ export default function PayableDaysReportPage() {
             </button>
             <button
               type="button"
-              onClick={handleExportExcel}
-              disabled={!reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              onClick={() => void exportFreshReport('excel')}
+              disabled={exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download formatted Excel sheet'}
             >
               <FileSpreadsheet size={15} />
-              Export Excel
+              {exporting ? 'Refreshing…' : 'Export Excel'}
             </button>
             <button
               type="button"
-              onClick={handleExportCSV}
-              disabled={!reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              onClick={() => void exportFreshReport('csv')}
+              disabled={exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download CSV'}
             >
               <Download size={15} />
-              Export CSV
+              {exporting ? 'Refreshing…' : 'Export CSV'}
             </button>
           </div>
         }

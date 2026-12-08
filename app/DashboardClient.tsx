@@ -4,7 +4,6 @@ import { useState, useEffect, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { ShieldX } from 'lucide-react';
 import { AttendanceRecord } from '@/lib/types';
-import { getTeamRecords } from '@/lib/storage';
 import { readSharedData } from '@/lib/sharedLink';
 import DashboardSkeleton from '@/components/dashboard/DashboardSkeleton';
 import ManagerView from '@/components/dashboard/ManagerView';
@@ -42,7 +41,6 @@ export default function DashboardClient({
 }) {
   const [viewMode, setViewMode] = useState<ViewMode>('loading');
   const [managerRecords, setManagerRecords] = useState<AttendanceRecord[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     const qp = new URLSearchParams(window.location.search);
@@ -61,30 +59,12 @@ export default function DashboardClient({
     }
 
     if (role === 'manager' || role === 'lead') {
-      const codes = teamCodes ?? [];
-      (async () => {
-        if (codes.length === 0) {
-          setManagerRecords([]);
-        } else {
-          try {
-            // PERF: Filter by team codes directly at the database level
-            const recs = await getTeamRecords(codes);
-            setManagerRecords(recs);
-          } catch (err) {
-            // Previously a failed load was swallowed and rendered as an
-            // empty dashboard — indistinguishable from "no data".
-            console.error('getTeamRecords failed:', err);
-            setManagerRecords([]);
-            setLoadError(`Could not load attendance data: ${err instanceof Error ? err.message : 'unknown error'}.`);
-          }
-        }
-        setViewMode('team');
-      })();
+      setViewMode('team');
       return;
     }
 
     setViewMode('hr');
-  }, [role, teamCodes]);
+  }, [role]);
 
   if (viewMode === 'loading') {
     return (
@@ -114,7 +94,7 @@ export default function DashboardClient({
         teamMode
         teamCodes={teamCodes}
         managedDepartments={managedDepartments}
-        teamError={teamError ?? loadError}
+        teamError={teamError}
       />
     );
   }
