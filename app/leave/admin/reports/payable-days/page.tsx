@@ -94,6 +94,9 @@ interface ReportEmployee {
     totalPaid: number;
   };
   payableDays: number;
+  currentPayableDays?: number;
+  carriedDays?: number;
+  deferredDays?: number;
   notes?: string;
 }
 
@@ -473,6 +476,9 @@ export default function PayableDaysReportPage() {
         'Approved LWP Days': emp.lwpDays,
         'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
         'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
+        'Current Month Payable Days': emp.currentPayableDays ?? emp.payableDays,
+        'Prior Month Carry-forward': emp.carriedDays ?? 0,
+        'Deferred to Next Salary': emp.deferredDays ?? 0,
         'Net Payable Days': emp.payableDays,
         'Notes': emp.notes || '',
       }));
@@ -1017,6 +1023,12 @@ export default function PayableDaysReportPage() {
                         <span className="inline-block font-mono text-sm font-black text-emerald-600 dark:text-emerald-400">
                           {emp.payableDays}
                         </span>
+                        {(emp.carriedDays ?? 0) > 0 && (
+                          <p className="mt-0.5 text-xs text-[var(--text-muted)]">{emp.currentPayableDays} current + {emp.carriedDays} carried</p>
+                        )}
+                        {(emp.deferredDays ?? 0) > 0 && (
+                          <p className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">{emp.deferredDays}d deferred to next salary</p>
+                        )}
                       </td>
                     </tr>
                   ))

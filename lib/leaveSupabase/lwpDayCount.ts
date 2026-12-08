@@ -79,7 +79,8 @@ export async function getLwpDaysForEmployees(
   supabase: SupabaseClient,
   employeeIds: string[],
   windowStart: string,
-  windowEnd: string
+  windowEnd: string,
+  joiningDates?: ReadonlyMap<string, string>,
 ): Promise<{ countMap: Map<string, number>; error: string | null }> {
   const countMap = new Map<string, number>();
   for (const id of employeeIds) countMap.set(id, 0);
@@ -98,7 +99,10 @@ export async function getLwpDaysForEmployees(
   if (error) return { countMap, error: error.message };
 
   for (const r of rows ?? []) {
-    const days = countDaysInWindow(r.start_date, r.end_date, Number(r.total_days), windowStart, windowEnd);
+    const joiningDate = joiningDates?.get(r.employee_id);
+    const start = joiningDate && joiningDate > windowStart ? joiningDate : windowStart;
+    if (start > windowEnd) continue;
+    const days = countDaysInWindow(r.start_date, r.end_date, Number(r.total_days), start, windowEnd);
     const prev = countMap.get(r.employee_id) ?? 0;
     countMap.set(r.employee_id, Math.round((prev + days) * 100) / 100);
   }

@@ -5,6 +5,7 @@ import { getLwpDaysForEmployees } from '@/lib/leaveSupabase/lwpDayCount';
 import { getAttendanceExceptionsRange } from '@/lib/attendanceExceptions';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
+import { getJoiningMonthPay, netPayDays } from '@/lib/leaveSupabase/newJoinerPay';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -191,11 +192,14 @@ async function handleReport(req: NextRequest) {
 
   // 4. Batch count approved LWP days in [lwpWindowStart, lwpWindowEnd]
   const employeeIds = eligibleEmployees.map((e) => e.emp.id);
+  const joiningDates = new Map(eligibleEmployees.flatMap(({ emp }) =>
+    emp.date_of_joining ? [[emp.id, emp.date_of_joining] as const] : []));
   const { countMap: lwpCountMap, error: lwpErr } = await getLwpDaysForEmployees(
     supabase,
     employeeIds,
     lwpWindowStart,
-    lwpWindowEnd
+    lwpWindowEnd,
+    joiningDates,
   );
 
   if (lwpErr) {
@@ -204,11 +208,35 @@ async function handleReport(req: NextRequest) {
 
   // 4b. Detect unmarked/unapplied absences directly from biometric attendance exceptions in [lwpWindowStart, lwpWindowEnd]
   const unmarkedAbsentCountMap = new Map<string, number>();
+  const previousMonthEnd = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+  const previousWindowStart = new Date(Date.UTC(year, month - 3, 25)).toISOString().slice(0, 10);
+  const previousWindowEnd = new Date(Date.UTC(year, month - 2, 24)).toISOString().slice(0, 10);
+  const priorJoiners = eligibleEmployees.flatMap(({ emp }) => {
+    const joining = getJoiningMonthPay(emp.date_of_joining, previousMonthEnd, STANDARD_MONTH_BASE);
+    // Joining-month exits use the existing full-and-final calculation.
+    return joining?.defer && (!emp.date_of_exit || emp.date_of_exit > previousMonthEnd)
+      ? [{ id: emp.id, grossDays: joining.grossDays }] : [];
+  });
+  const priorCarry = new Map<string, number>();
   try {
-    const { absentees } = await getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd, { includePendingRegularisations: true });
+    const options = { includePendingRegularisations: true };
+    const priorIds = priorJoiners.filter(({ id }) => joiningDates.get(id)! <= previousWindowEnd).map(({ id }) => id);
+    const [{ absentees }, previousAbsences, previousLwp] = await Promise.all([
+      getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd, options),
+      priorIds.length ? getAttendanceExceptionsRange(supabase, previousWindowStart, previousWindowEnd, options) : null,
+      priorIds.length ? getLwpDaysForEmployees(supabase, priorIds, previousWindowStart, previousWindowEnd, joiningDates) : null,
+    ]);
+    if (previousLwp?.error) throw new Error(previousLwp.error);
     for (const a of absentees ?? []) {
       const current = unmarkedAbsentCountMap.get(a.employeeId) ?? 0;
       unmarkedAbsentCountMap.set(a.employeeId, current + 1);
+    }
+    const priorAbsenceCounts = new Map<string, number>();
+    for (const absence of previousAbsences?.absentees ?? []) {
+      priorAbsenceCounts.set(absence.employeeId, (priorAbsenceCounts.get(absence.employeeId) ?? 0) + 1);
+    }
+    for (const { id, grossDays } of priorJoiners) {
+      priorCarry.set(id, netPayDays(grossDays, (previousLwp?.countMap.get(id) ?? 0) + (priorAbsenceCounts.get(id) ?? 0)));
     }
   } catch (err) {
     console.warn('Could not fetch attendance exceptions for cycle:', err);
@@ -239,6 +267,7 @@ async function handleReport(req: NextRequest) {
     const balances = balanceMap.get(emp.id) ?? { SL: 0, CL: 0, PL: 0 };
     const paidBalanceAvailable = Number((balances.SL + balances.CL + balances.PL).toFixed(2));
     const totalDeductedDays = lwpDays + unmarkedAbsentDays;
+    const joining = getJoiningMonthPay(emp.date_of_joining, monthEndISO, STANDARD_MONTH_BASE);
     let payableDays = 0;
 
     if (category === 'FF_EXITED') {
@@ -254,23 +283,17 @@ async function handleReport(req: NextRequest) {
         payableDays = Math.max(0, Math.round((employeeGrossDays - totalDeductedDays) * 100) / 100);
         note = `Exited on ${emp.date_of_exit ?? 'this month'}. Gross clamped to ${employeeGrossDays} days.`;
       }
-    } else if (category === 'NOTICE') {
+    } else if (category === 'NOTICE' && !joining?.defer) {
       noticeCount++;
       payableDays = Math.max(0, Math.round((employeeGrossDays - totalDeductedDays) * 100) / 100);
       note = `Notice period (exit: ${emp.date_of_exit ?? 'TBD'}). Standard 30-day base.`;
     } else {
-      onboardCount++;
+      if (category === 'NOTICE') noticeCount++;
+      else onboardCount++;
       // Check if new joiner mid-month and clamping is requested
-      if (clampNewJoiners && emp.date_of_joining) {
-        const isJoiningInMonth = emp.date_of_joining.startsWith(`${year}-${String(month).padStart(2, '0')}`);
-        if (isJoiningInMonth) {
-          const dojDay = parseInt(emp.date_of_joining.slice(8, 10), 10);
-          if (dojDay > 1) {
-            // Prorated from joining day to end of 30-day base
-            employeeGrossDays = Math.max(0, STANDARD_MONTH_BASE - dojDay + 1);
-            note = `New joiner on ${emp.date_of_joining}. Prorated from DOJ: ${employeeGrossDays} gross days.`;
-          }
-        }
+      if (joining && (clampNewJoiners || joining.defer)) {
+        employeeGrossDays = joining.grossDays;
+        note = `New joiner on ${emp.date_of_joining}. Prorated from DOJ: ${employeeGrossDays} gross days.`;
       }
       payableDays = Math.max(0, Math.round((employeeGrossDays - totalDeductedDays) * 100) / 100);
     }
@@ -285,7 +308,13 @@ async function handleReport(req: NextRequest) {
       }
     }
 
-    totalPayableDaysSum += payableDays;
+    const deferredDays = category !== 'FF_EXITED' && joining?.defer ? payableDays : 0;
+    const carriedDays = priorCarry.get(emp.id) ?? 0;
+    const currentPayableDays = netPayDays(payableDays, deferredDays);
+    const totalDaysToPay = Math.round((currentPayableDays + carriedDays) * 100) / 100;
+    if (deferredDays > 0) note += ` • ${deferredDays} day(s) deferred to next salary (joined with ${joining?.calendarDays} calendar day(s) left).`;
+    if (carriedDays > 0) note += ` • Includes ${carriedDays} day(s) carried from the prior salary month.`;
+    totalPayableDaysSum += totalDaysToPay;
     totalLwpDaysSum += lwpDays;
     totalUnmarkedAbsentDaysSum += unmarkedAbsentDays;
 
@@ -310,7 +339,10 @@ async function handleReport(req: NextRequest) {
         pl: balances.PL,
         totalPaid: paidBalanceAvailable,
       },
-      payableDays,
+      payableDays: totalDaysToPay,
+      currentPayableDays,
+      carriedDays,
+      deferredDays,
       notes: note,
     };
   });

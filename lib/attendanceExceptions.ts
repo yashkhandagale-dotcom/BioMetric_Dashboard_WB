@@ -125,6 +125,7 @@ type EmployeeRow = {
   department: string;
   office: string;
   employment_status: string;
+  date_of_joining: string | null;
 };
 
 type AttendanceRow = {
@@ -178,6 +179,7 @@ function classifyEmployeeDay(
   date: string,
   rec: AttendanceRow | undefined
 ): { kind: 'absent'; row: AbsenteeCandidate } | { kind: 'half_day'; row: HalfDayCandidate } | null {
+  if (emp.date_of_joining && date < emp.date_of_joining) return null;
   if (!rec) return null; // no punch data uploaded for this date yet — nothing to act on
   if (isWeeklyOff(rec.status ?? '')) return null;
 
@@ -345,7 +347,7 @@ export async function getAttendanceExceptions(
     selectAllRows<EmployeeRow>((from, to) =>
       supabase
         .from('employees')
-        .select('id, employee_code, full_name, department, office, employment_status, is_deleted')
+        .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, is_deleted')
         .neq('employment_status', 'exited')
         .eq('is_deleted', false)
         .range(from, to)
@@ -489,7 +491,7 @@ export async function getAttendanceExceptionsRange(
     selectAllRows<EmployeeRow>((from, to) =>
       supabase
         .from('employees')
-        .select('id, employee_code, full_name, department, office, employment_status, is_deleted')
+        .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, is_deleted')
         .neq('employment_status', 'exited')
         .eq('is_deleted', false)
         .range(from, to)
