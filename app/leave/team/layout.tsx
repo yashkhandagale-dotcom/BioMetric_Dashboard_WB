@@ -20,12 +20,12 @@ export default async function LeaveTeamLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { employee, pendingApprovalsCount } = await requireLeaveAccess({
+  const { employee, pendingApprovalsCountPromise } = await requireLeaveAccess({
     allowedRoles: ['lead', 'manager'],
   });
 
   return (
-    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCount={pendingApprovalsCount}>
+    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCountPromise={pendingApprovalsCountPromise}>
       {children}
     </LeaveShell>
   );

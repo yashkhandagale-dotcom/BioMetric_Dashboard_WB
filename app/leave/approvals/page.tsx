@@ -2,11 +2,9 @@ import { redirect } from 'next/navigation';
 import { ClipboardCheck, AlertCircle } from 'lucide-react';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
-import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
-import { getEmployeeBalanceBreakdown } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
 import { listRegularisationsForEmployees } from '@/lib/leaveSupabase/regularisation';
-import { PendingApprovalRequest } from '@/components/leave/ApprovalCard';
+import type { ApprovalRequestSummary } from '@/components/leave/ApprovalsList';
 import ApprovalsList from '@/components/leave/ApprovalsList';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { PendingWfhRequest } from '@/components/leave/WfhApprovalCard';
@@ -113,7 +111,7 @@ export default async function LeaveApprovalsHome() {
     .select(
       `
       id, employee_id, start_date, end_date, is_half_day, half_day_session,
-      total_days, reason, is_lwp_override, lwp_override_reason,
+      total_days,
       employees!leave_requests_employee_id_fkey!inner ( full_name, employee_code, department, reporting_lead_id ),
       leave_types ( code, display_name )
     `
@@ -197,37 +195,7 @@ export default async function LeaveApprovalsHome() {
       createdAt: r.createdAt,
     }));
 
-  // Current balance snapshot per request (B1) — reuses
-  // getEmployeeBalanceBreakdown (A3's addition to getEmployeeBalances.ts),
-  // no new balance math. One call per distinct employee in the queue
-  // rather than per row, since a person can have more than one pending
-  // request.
-  const balanceByEmployee = new Map<string, Awaited<ReturnType<typeof getEmployeeBalanceBreakdown>>>();
-  const balanceLookups = new Map(rows.map((row) => {
-    const fy = getFYStartYear(new Date(`${row.start_date}T12:00:00`));
-    return [`${row.employee_id}:${fy}`, { employeeId: row.employee_id, fy }] as const;
-  }));
-  await Promise.all(Array.from(balanceLookups, async ([key, { employeeId, fy }]) => {
-    const breakdown = await getEmployeeBalanceBreakdown(queryClient, employeeId, fy);
-    balanceByEmployee.set(key, breakdown);
-  }));
-
-  const requests: PendingApprovalRequest[] = rows.map((r) => {
-    const fy = getFYStartYear(new Date(`${r.start_date}T12:00:00`));
-    const breakdown = balanceByEmployee.get(`${r.employee_id}:${fy}`);
-    const balances = breakdown?.rows ?? [];
-    const paidBalances = [
-      { code: 'SL', label: 'Sick Leave' },
-      { code: 'CL', label: 'Casual Leave' },
-      { code: 'PL', label: 'Planned Leave' },
-    ].map(({ code, label }) => {
-      const balance = balances.find((row) => row.code === code);
-      return {
-        code,
-        label: balance?.label ?? label,
-        remaining: breakdown && !breakdown.error ? balance?.remaining ?? 0 : null,
-      };
-    });
+  const requests: ApprovalRequestSummary[] = rows.map((r) => {
     return {
       id: r.id,
       employeeName: r.employees!.full_name,
@@ -240,10 +208,6 @@ export default async function LeaveApprovalsHome() {
       isHalfDay: r.is_half_day,
       halfDaySession: r.half_day_session,
       totalDays: r.total_days,
-      reason: r.reason,
-      isLwpOverride: r.is_lwp_override,
-      lwpOverrideReason: r.lwp_override_reason,
-      paidBalances,
     };
   });
 

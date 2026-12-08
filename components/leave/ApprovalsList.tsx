@@ -10,13 +10,62 @@ import MissedPunchApprovalCard, { PendingMissedPunchRequest } from './MissedPunc
 
 type RequestKind = 'all' | 'leave' | 'wfh' | 'regularisation' | 'missed_punch';
 
+type ApprovalDetails = Pick<PendingApprovalRequest, 'reason' | 'isLwpOverride' | 'lwpOverrideReason' | 'paidBalances'>;
+export type ApprovalRequestSummary = Omit<PendingApprovalRequest, keyof ApprovalDetails>;
+
 type CombinedItem =
-  | { kind: 'leave'; id: string; data: PendingApprovalRequest }
+  | { kind: 'leave'; id: string; data: ApprovalRequestSummary }
   | { kind: 'wfh'; id: string; data: PendingWfhRequest }
   | { kind: 'regularisation'; id: string; data: PendingRegularisationRequest }
   | { kind: 'missed_punch'; id: string; data: PendingMissedPunchRequest };
 
 const PAGE_SIZE = 9;
+
+function LeaveRequestReview({ request, ...permissions }: {
+  request: ApprovalRequestSummary;
+  canApprove: boolean;
+  canApproveAsHrSuperAdmin: boolean;
+  canRemind: boolean;
+}) {
+  const [details, setDetails] = useState<ApprovalDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadDetails() {
+      try {
+        const response = await fetch(`/api/leave/approvals/${encodeURIComponent(request.id)}/details`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Could not load request details.');
+        if (!controller.signal.aborted) setDetails(body);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Could not load request details.');
+        }
+      }
+    }
+    void loadDetails();
+    return () => controller.abort();
+  }, [request.id, attempt]);
+
+  if (error) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <p role="alert" className="text-[var(--text-primary)]">{error}</p>
+        <button type="button" className="font-semibold text-[var(--accent)]" onClick={() => {
+          setError(null);
+          setAttempt((value) => value + 1);
+        }}>Retry</button>
+      </div>
+    );
+  }
+  if (!details) return <p role="status" className="text-sm text-[var(--text-muted)]">Loading request and balances…</p>;
+  return <ApprovalCard request={{ ...request, ...details }} {...permissions} />;
+}
 
 function Pagination({ page, totalPages, onChange }: { page: number; totalPages: number; onChange: (p: number) => void }) {
   if (totalPages <= 1) return null;
@@ -93,7 +142,7 @@ export default function ApprovalsList({
   canApproveAsHrSuperAdmin,
   canRemind,
 }: {
-  requests: PendingApprovalRequest[];
+  requests: ApprovalRequestSummary[];
   wfhRequests?: PendingWfhRequest[];
   regularisationRequests?: PendingRegularisationRequest[];
   missedPunchRequests?: PendingMissedPunchRequest[];
@@ -342,7 +391,7 @@ export default function ApprovalsList({
                   <div id={`approval-${key}`} hidden={!open} className="border-t border-[var(--border)] bg-[var(--bg-elevated)]/40 px-4 py-4 sm:px-6">
                     {open && (
                       <>
-                        {item.kind === 'leave' && <ApprovalCard request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind} />}
+                        {item.kind === 'leave' && <LeaveRequestReview request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind} />}
                         {item.kind === 'wfh' && <WfhApprovalCard request={item.data} canApprove={canApprove} />}
                         {item.kind === 'regularisation' && <RegularisationApprovalCard request={item.data} canApprove={canApprove} />}
                         {item.kind === 'missed_punch' && <MissedPunchApprovalCard request={item.data} />}

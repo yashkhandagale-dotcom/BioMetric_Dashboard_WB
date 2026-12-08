@@ -22,12 +22,12 @@ export default async function LeaveMeLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { employee, pendingApprovalsCount } = await requireLeaveAccess({
+  const { employee, pendingApprovalsCountPromise } = await requireLeaveAccess({
     redirectHrSuperAdminTo: '/leave/admin',
   });
 
   return (
-    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCount={pendingApprovalsCount}>
+    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCountPromise={pendingApprovalsCountPromise}>
       {children}
     </LeaveShell>
   );

@@ -29,12 +29,12 @@ export default async function LeaveAdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { employee, pendingApprovalsCount } = await requireLeaveAccess({
+  const { employee, pendingApprovalsCountPromise } = await requireLeaveAccess({
     allowedRoles: ['hr', 'hr_super_admin'],
   });
 
   return (
-    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCount={pendingApprovalsCount}>
+    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCountPromise={pendingApprovalsCountPromise}>
       {children}
     </LeaveShell>
   );

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { cache } from 'react';
 
 // Shared read helpers backing both app/api/leave/departments (existing,
 // refactored to call getDepartmentsWithManagers below instead of
@@ -129,7 +130,7 @@ export type ManagerSummary = {
 // Traverses reporting_manager_id chains recursively to collect all managers,
 // their assigned departments from department_managers, and all employees/leads
 // within those departments or reporting to any manager/lead in the subtree.
-export async function getManagedEmployeeIds(
+export const getManagedEmployeeIds = cache(async function getManagedEmployeeIds(
   supabase: SupabaseClient,
   managerId: string
 ): Promise<{ employeeIds: string[]; departments: string[]; error: string | null }> {
@@ -212,7 +213,7 @@ export async function getManagedEmployeeIds(
     departments,
     error: null,
   };
-}
+});
 
 // Resolves the ONE person who should approve/be notified about a given
 // employee's leave, per the routing rule: a department's manager

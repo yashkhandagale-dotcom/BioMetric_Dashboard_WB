@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { Suspense, use, useEffect, useRef, useState } from 'react';
+import Link, { useLinkStatus } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Wallet,
@@ -24,6 +24,7 @@ import {
   CalendarClock,
   FileSpreadsheet,
   Award,
+  LoaderCircle,
 } from 'lucide-react';
 import LeaveThemeSync from './LeaveThemeSync';
 import NotificationBell from './NotificationBell';
@@ -39,7 +40,6 @@ type NavItem = {
   label: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
   exact?: boolean;
-  badge?: number;
 };
 
 type NavGroup = { label: string; items: NavItem[] };
@@ -49,7 +49,7 @@ type NavGroup = { label: string; items: NavItem[] };
 // signed-in employee's role — so the set of tabs, their order, their
 // icons, and the active-state logic are identical no matter which page
 // of the feature you're actually looking at.
-function navGroups(role: LeaveRole, pendingApprovalsCount: number): NavGroup[] {
+function navGroups(role: LeaveRole): NavGroup[] {
   const isApprover = role === 'manager' || role === 'lead';
   const isHr = role === 'hr' || role === 'hr_super_admin';
   const showPersonal = role !== 'hr_super_admin';
@@ -70,7 +70,7 @@ function navGroups(role: LeaveRole, pendingApprovalsCount: number): NavGroup[] {
     groups.push({
       label: 'Team',
       items: [
-        { href: '/leave/approvals', label: 'Approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
+        { href: '/leave/approvals', label: 'Approvals', icon: ClipboardCheck },
         { href: '/leave/team', label: 'My Team', icon: Users },
       ],
     });
@@ -85,7 +85,7 @@ function navGroups(role: LeaveRole, pendingApprovalsCount: number): NavGroup[] {
         ...(!showPersonal ? [{ href: '/leave/team-calendar', label: 'Team Leave', icon: Users }] : []),
         { href: '/leave/admin/reports/payable-days', label: 'Payable Days', icon: FileSpreadsheet },
         { href: '/leave/admin/reports/year-end-settlement', label: 'Year-End Review', icon: Award },
-        { href: '/leave/approvals', label: 'Approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
+        { href: '/leave/approvals', label: 'Approvals', icon: ClipboardCheck },
         { href: '/leave/admin/analytics', label: 'Analytics', icon: BarChart3 },
         { href: '/leave/admin/violations', label: 'Policy Exceptions', icon: ShieldAlert },
         { href: '/leave/admin/organization', label: 'Organization', icon: Building2 },
@@ -112,12 +112,40 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || 'U';
 }
 
-function NavLink({ item, pathname, collapsed }: { item: NavItem; pathname: string; collapsed: boolean }) {
-  const active = isActive(pathname, item);
+function TabIcon({ item, active, size }: { item: NavItem; active: boolean; size: number }) {
+  const { pending } = useLinkStatus();
   const Icon = item.icon;
+  if (pending) {
+    return (
+      <span role="status" className="inline-flex shrink-0">
+        <LoaderCircle size={size} className="motion-safe:animate-spin" aria-hidden="true" />
+        <span className="sr-only">Loading {item.label}</span>
+      </span>
+    );
+  }
+  return <Icon size={size} className={active ? 'text-white' : 'text-[var(--text-muted)]'} />;
+}
+
+function ApprovalsBadge({ count, active, collapsed }: { count: Promise<number>; active: boolean; collapsed?: boolean }) {
+  const pendingCount = use(count);
+  if (!pendingCount) return null;
+  const label = pendingCount + " pending leave " + (pendingCount === 1 ? "request" : "requests");
+  if (collapsed) {
+    return <span aria-label={label} className="absolute right-1.5 top-1.5 size-2 rounded-full bg-amber-500" />;
+  }
+  return (
+    <span aria-label={label} className={"inline-flex min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-bold text-white " + (active ? "bg-white/30" : "bg-amber-500")}>
+      {pendingCount}
+    </span>
+  );
+}
+
+function NavLink({ item, pathname, collapsed, pendingApprovalsCountPromise }: { item: NavItem; pathname: string; collapsed: boolean; pendingApprovalsCountPromise?: Promise<number> }) {
+  const active = isActive(pathname, item);
   return (
     <Link
       href={item.href}
+      aria-current={active ? 'page' : undefined}
       title={collapsed ? item.label : undefined}
       className={`relative flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-sm font-medium transition-all duration-150 ${
         collapsed ? 'justify-center' : 'justify-between'
@@ -128,19 +156,14 @@ function NavLink({ item, pathname, collapsed }: { item: NavItem; pathname: strin
       }`}
     >
       <span className={`flex items-center ${collapsed ? '' : 'gap-3'}`}>
-        <Icon size={16} className={active ? 'text-white' : 'text-[var(--text-muted)]'} />
+        <TabIcon item={item} active={active} size={16} />
         {!collapsed && item.label}
       </span>
-      {!!item.badge && !collapsed && (
-        <span
-          className={`inline-flex min-w-[1.25rem] h-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ${
-            active ? 'bg-white/30 text-white' : 'bg-amber-500 text-white shadow-sm'
-          }`}
-        >
-          {item.badge}
-        </span>
+      {item.href === '/leave/approvals' && pendingApprovalsCountPromise && (
+        <Suspense fallback={null}>
+          <ApprovalsBadge count={pendingApprovalsCountPromise} active={active} collapsed={collapsed} />
+        </Suspense>
       )}
-      {!!item.badge && collapsed && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 shadow" />}
     </Link>
   );
 }
@@ -156,17 +179,17 @@ const ROLE_LABEL: Record<LeaveRole, string> = {
 export default function LeaveShell({
   employeeName,
   role,
-  pendingApprovalsCount = 0,
+  pendingApprovalsCountPromise,
   children,
 }: {
   employeeName: string;
   role: LeaveRole;
-  pendingApprovalsCount?: number;
+  pendingApprovalsCountPromise?: Promise<number>;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const groups = navGroups(role, pendingApprovalsCount);
+  const groups = navGroups(role);
   const flatItems = groups.flatMap((g) => g.items);
   const canReturnToDashboard = role !== 'employee';
   // hr_super_admin has no personal leave/WFH of their own — same
@@ -381,7 +404,7 @@ export default function LeaveShell({
                 )}
                 <div className="space-y-0.5">
                   {group.items.map((item) => (
-                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} />
+                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} pendingApprovalsCountPromise={pendingApprovalsCountPromise} />
                   ))}
                 </div>
               </div>
@@ -420,7 +443,7 @@ export default function LeaveShell({
                 )}
                 <div className="space-y-0.5">
                   {group.items.map((item) => (
-                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} />
+                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} pendingApprovalsCountPromise={pendingApprovalsCountPromise} />
                   ))}
                 </div>
               </div>
@@ -532,27 +555,23 @@ export default function LeaveShell({
         <div className="flex gap-1.5 overflow-x-auto px-3 pb-2.5 pt-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {flatItems.map((item) => {
             const active = isActive(pathname, item);
-            const Icon = item.icon;
             return (
               <Link
                 key={item.href + item.label}
                 href={item.href}
+                aria-current={active ? 'page' : undefined}
                 className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
                   active
                     ? 'bg-gradient-to-r from-[var(--accent)] to-[var(--accent-hover)] text-white shadow-md shadow-[var(--accent)]/25'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Icon size={12} className={active ? 'text-white' : 'text-[var(--text-muted)]'} />
+                <TabIcon item={item} active={active} size={12} />
                 {item.label}
-                {!!item.badge && (
-                  <span
-                    className={`inline-flex min-w-[1rem] h-[1rem] items-center justify-center rounded-full px-1 text-[9px] font-bold ${
-                      active ? 'bg-white/30 text-white' : 'bg-amber-500 text-white'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
+                {item.href === '/leave/approvals' && pendingApprovalsCountPromise && (
+                  <Suspense fallback={null}>
+                    <ApprovalsBadge count={pendingApprovalsCountPromise} active={active} />
+                  </Suspense>
                 )}
               </Link>
             );

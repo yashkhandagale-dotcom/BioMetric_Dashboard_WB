@@ -18,7 +18,7 @@ interface TeamLeaveRow {
 }
 
 export default async function TeamCalendarPage() {
-  const [{ employee, pendingApprovalsCount }, supabase] = await Promise.all([
+  const [{ employee, pendingApprovalsCountPromise }, supabase] = await Promise.all([
     requireLeaveAccess(),
     createLeaveClient(),
   ]);
@@ -74,7 +74,7 @@ export default async function TeamCalendarPage() {
   const upcoming = rows.filter((row) => row.start_date > today);
 
   return (
-    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCount={pendingApprovalsCount}>
+    <LeaveShell employeeName={employee.full_name} role={employee.role} pendingApprovalsCountPromise={pendingApprovalsCountPromise}>
       <div className="mx-auto max-w-6xl">
         <LeavePageHeader
           title="Team Leave"

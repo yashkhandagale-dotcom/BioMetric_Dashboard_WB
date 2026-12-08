@@ -1,7 +1,8 @@
 export function LeaveHeaderSkeleton({ hasActions = false }: { hasActions?: boolean }) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[var(--border)] animate-pulse">
-      <div className="space-y-2">
+      <div role="status" className="space-y-2">
+        <p className="text-sm font-medium text-[var(--text-muted)]">Loading page…</p>
         <div className="h-7 w-48 bg-[var(--bg-elevated)] rounded-lg" />
         <div className="h-4 w-72 bg-[var(--bg-elevated)]/60 rounded" />
       </div>

@@ -5,7 +5,8 @@ export default function LeaveMeLoading() {
     <div className="space-y-6 animate-pulse">
       {/* MeNavbar / Header skeleton */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2">
-        <div className="space-y-2">
+        <div role="status" className="space-y-2">
+          <p className="text-sm font-medium text-[var(--text-muted)]">Loading My Leave…</p>
           <div className="h-7 w-52 bg-[var(--bg-elevated)] rounded-lg" />
           <div className="h-4 w-40 bg-[var(--bg-elevated)]/60 rounded" />
         </div>

@@ -11,7 +11,7 @@ import { getPendingApprovalsCount } from './getPendingApprovalsCount';
 
 export interface LeaveAccessResult {
   employee: CurrentEmployee;
-  pendingApprovalsCount: number;
+  pendingApprovalsCountPromise: Promise<number>;
 }
 
 export interface RequireLeaveAccessOptions {
@@ -87,7 +87,7 @@ export async function requireLeaveAccess(
 
   // Pending-approvals badge shown on the shell's "Approvals" tab — computed
   // once here so it's available to every /leave/** subtree's LeaveShell.
-  const pendingApprovalsCount = await getPendingApprovalsCount(supabase, employee);
+  const pendingApprovalsCountPromise = getPendingApprovalsCount(supabase, employee).catch(() => 0);
 
-  return { employee, pendingApprovalsCount };
+  return { employee, pendingApprovalsCountPromise };
 }
