@@ -1,11 +1,12 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { CalendarRange, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { formatOrdinalDate, formatOrdinalDateRange } from '@/lib/dateFormat';
 
 export interface UpcomingLeaveEntry {
   id: string;
+  employeeId: string;
   name: string;
   office?: string;
   startDate: string;
@@ -15,9 +16,23 @@ export interface UpcomingLeaveEntry {
 }
 
 const PAGE_SIZE = 8;
+const DATE_PREVIEW_COUNT = 2;
 const monthFormatter = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const inputClass = 'w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
 const pageButtonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-40';
+
+function LeaveDate({ entry }: { entry: UpcomingLeaveEntry }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
+      {entry.startDate === entry.endDate
+        ? formatOrdinalDate(entry.startDate)
+        : formatOrdinalDateRange(entry.startDate, entry.endDate)}
+      {entry.isHalfDay && (
+        <span className="text-[var(--text-muted)]">· {entry.halfDaySession ? `Half day (${entry.halfDaySession})` : 'Half day'}</span>
+      )}
+    </span>
+  );
+}
 
 export default function UpcomingLeaveTable({ entries, showOffice }: {
   entries: UpcomingLeaveEntry[];
@@ -32,10 +47,18 @@ export default function UpcomingLeaveTable({ entries, showOffice }: {
   const offices = useMemo(() => [...new Set(entries.flatMap((entry) => entry.office ? [entry.office] : []))].sort(), [entries]);
   const matching = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return entries.filter((entry) =>
-      entry.name.toLowerCase().includes(term)
-      && (!month || entry.startDate.startsWith(month))
-      && (!office || entry.office === office));
+    const groups = new Map<string, { employee: UpcomingLeaveEntry; dates: UpcomingLeaveEntry[] }>();
+    for (const entry of entries) {
+      if (!entry.name.toLowerCase().includes(term) || (month && !entry.startDate.startsWith(month)) || (office && entry.office !== office)) continue;
+      const group = groups.get(entry.employeeId);
+      if (group) group.dates.push(entry);
+      else groups.set(entry.employeeId, { employee: entry, dates: [entry] });
+    }
+    return Array.from(groups.values(), (group) => ({
+      ...group,
+      dates: group.dates.sort((a, b) =>
+        a.startDate.localeCompare(b.startDate) || (a.halfDaySession ?? '').localeCompare(b.halfDaySession ?? '')),
+    }));
   }, [entries, search, month, office]);
   const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages);
@@ -79,20 +102,33 @@ export default function UpcomingLeaveTable({ entries, showOffice }: {
           <table className="w-full table-fixed text-left text-sm">
             <thead className="border-b border-[var(--border)] bg-[var(--bg-elevated)]/50 text-xs font-semibold text-[var(--text-muted)]">
               <tr>
-                <th scope="col" className="w-[44%] px-4 py-2.5 sm:px-5">Employee</th>
+                <th scope="col" className="w-[38%] px-4 py-2.5 sm:w-[30%] sm:px-5">Employee</th>
                 <th scope="col" className="px-4 py-2.5 sm:px-5">Leave dates</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {matching.slice(start, start + PAGE_SIZE).map((entry) => (
-                <tr key={entry.id} className="align-top hover:bg-[var(--bg-elevated)]/50">
+              {matching.slice(start, start + PAGE_SIZE).map(({ employee, dates }) => (
+                <tr key={employee.employeeId} className="align-top hover:bg-[var(--bg-elevated)]/50">
                   <th scope="row" className="break-words px-4 py-3 font-semibold text-[var(--text-primary)] sm:px-5">
-                    {entry.name}
-                    {showOffice && entry.office && <span className="mt-0.5 block text-xs font-normal text-[var(--text-muted)]">{entry.office}</span>}
+                    {employee.name}
+                    {showOffice && employee.office && <span className="mt-0.5 block text-xs font-normal text-[var(--text-muted)]">{employee.office}</span>}
                   </th>
                   <td className="px-4 py-3 text-[var(--text-primary)] sm:px-5">
-                    {entry.startDate === entry.endDate ? formatOrdinalDate(entry.startDate) : formatOrdinalDateRange(entry.startDate, entry.endDate)}
-                    {entry.isHalfDay && <span className="mt-0.5 block text-xs text-[var(--text-muted)]">Half day{entry.halfDaySession ? ` · ${entry.halfDaySession}` : ''}</span>}
+                    <div className="flex flex-wrap gap-1.5">
+                      {dates.slice(0, DATE_PREVIEW_COUNT).map((entry) => <LeaveDate key={entry.id} entry={entry} />)}
+                    </div>
+                    {dates.length > DATE_PREVIEW_COUNT && (
+                      <details key={dates[0].id} className="group mt-2">
+                        <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs font-semibold text-[var(--accent)] [&::-webkit-details-marker]:hidden">
+                          <ChevronDown size={14} aria-hidden="true" className="group-open:rotate-180" />
+                          <span className="group-open:hidden">Show {dates.length - DATE_PREVIEW_COUNT} more</span>
+                          <span className="hidden group-open:inline">Show fewer</span>
+                        </summary>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {dates.slice(DATE_PREVIEW_COUNT).map((entry) => <LeaveDate key={entry.id} entry={entry} />)}
+                        </div>
+                      </details>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -100,7 +136,7 @@ export default function UpcomingLeaveTable({ entries, showOffice }: {
           </table>
           <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-3 sm:px-5">
             <p role="status" className="text-xs tabular-nums text-[var(--text-muted)]">
-              {start + 1}–{Math.min(start + PAGE_SIZE, matching.length)} of {matching.length} entries
+              {start + 1}–{Math.min(start + PAGE_SIZE, matching.length)} of {matching.length} employees
             </p>
             {pages > 1 && (
               <div className="flex gap-2">

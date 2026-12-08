@@ -11,6 +11,7 @@ import UpcomingLeaveTable from './UpcomingLeaveTable';
 
 interface TeamLeaveRow {
   id: string;
+  employee_id: string;
   start_date: string;
   end_date: string;
   is_half_day: boolean;
@@ -41,7 +42,7 @@ export default async function TeamCalendarPage() {
     const result = await selectAllRows<TeamLeaveRow>((from, to) => {
       const query = supabase
         .from('leave_requests')
-        .select(`id, start_date, end_date, is_half_day, half_day_session,
+        .select(`id, employee_id, start_date, end_date, is_half_day, half_day_session,
           teammate:employees!leave_requests_employee_id_fkey!inner(full_name, office)`)
         .eq('status', 'approved')
         .gte('end_date', today)
@@ -96,6 +97,7 @@ export default async function TeamCalendarPage() {
             showOffice={allOffices}
             entries={upcoming.map((row) => ({
               id: row.id,
+              employeeId: row.employee_id,
               name: row.teammate.full_name,
               office: allOffices ? row.teammate.office : undefined,
               startDate: row.start_date,
