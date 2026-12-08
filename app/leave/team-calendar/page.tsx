@@ -25,6 +25,7 @@ export default async function TeamCalendarPage() {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   let rows: TeamLeaveRow[] = [];
   let error = false;
+  const allOffices = employee.role === 'hr_super_admin';
 
   const managed = employee.role === 'manager' ? await getManagedEmployeeIds(supabase, employee.id) : null;
   const leadId = employee.role === 'lead' ? employee.id : employee.reporting_lead_id;
@@ -33,7 +34,7 @@ export default async function TeamCalendarPage() {
 
   if (managed?.error) {
     error = true;
-  } else if (managed?.employeeIds.length || leadId || hasDepartment) {
+  } else if (allOffices || managed?.employeeIds.length || leadId || hasDepartment) {
     const result = await selectAllRows<TeamLeaveRow>((from, to) => {
       const query = supabase
         .from('leave_requests')
@@ -45,12 +46,14 @@ export default async function TeamCalendarPage() {
         .eq('teammate.is_deleted', false)
         .neq('teammate.employment_status', 'exited');
 
-      if (managed?.employeeIds.length) {
-        query.in('employee_id', managed.employeeIds);
-      } else if (leadId) {
-        query.or(`reporting_lead_id.eq.${leadId},id.eq.${leadId}`, { referencedTable: 'teammate' });
-      } else if (hasDepartment) {
-        query.eq('teammate.department', department);
+      if (!allOffices) {
+        if (managed?.employeeIds.length) {
+          query.in('employee_id', managed.employeeIds);
+        } else if (leadId) {
+          query.or(`reporting_lead_id.eq.${leadId},id.eq.${leadId}`, { referencedTable: 'teammate' });
+        } else if (hasDepartment) {
+          query.eq('teammate.department', department);
+        }
       }
 
       return query.order('start_date').order('id').range(from, to).returns<TeamLeaveRow[]>();
@@ -75,7 +78,9 @@ export default async function TeamCalendarPage() {
       <div className="mx-auto max-w-6xl">
         <LeavePageHeader
           title="Team Leave"
-          description="See who's away today and when teammates have approved time off coming up."
+          description={allOffices
+            ? 'See who’s on approved leave today and what’s coming up across all offices.'
+            : "See who's away today and when teammates have approved time off coming up."}
           icon={<Users size={20} aria-hidden="true" />}
         />
         {error ? (
@@ -84,8 +89,8 @@ export default async function TeamCalendarPage() {
           </p>
         ) : (
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <TeamLeaveList today={today} rows={onLeaveToday} />
-            <TeamLeaveList rows={upcoming} />
+            <TeamLeaveList today={today} rows={onLeaveToday} showOffice={allOffices} />
+            <TeamLeaveList rows={upcoming} showOffice={allOffices} />
           </div>
         )}
       </div>
@@ -95,9 +100,10 @@ export default async function TeamCalendarPage() {
 
 const monthLabel = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
 
-function TeamLeaveList({ today, rows }: {
+function TeamLeaveList({ today, rows, showOffice }: {
   today?: string;
   rows: TeamLeaveRow[];
+  showOffice: boolean;
 }) {
   const Icon = today ? CalendarCheck : CalendarRange;
 
@@ -124,7 +130,7 @@ function TeamLeaveList({ today, rows }: {
             <CalendarDays size={18} aria-hidden="true" />
           </span>
           <p className="text-sm text-[var(--text-muted)]">
-            {today ? 'No teammates are on approved leave today.' : 'No upcoming approved leave.'}
+            {today ? 'No approved leave today.' : 'No upcoming approved leave.'}
           </p>
         </div>
       ) : (
@@ -138,7 +144,14 @@ function TeamLeaveList({ today, rows }: {
                 </span>
               </div>
               <div className="min-w-0">
-                <p className="break-words text-sm font-semibold text-[var(--text-primary)]">{row.teammate.full_name}</p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="break-words text-sm font-semibold text-[var(--text-primary)]">{row.teammate.full_name}</p>
+                  {showOffice && row.teammate.office && (
+                    <span className="rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--text-muted)]">
+                      {row.teammate.office}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-muted)]">
                   <span>
                     {row.start_date === row.end_date
