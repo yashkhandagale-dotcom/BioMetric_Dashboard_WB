@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { formatOrdinalDate, formatOrdinalDateRange } from '@/lib/dateFormat';
 import ApprovalCard, { PendingApprovalRequest } from './ApprovalCard';
 import WfhApprovalCard, { PendingWfhRequest } from './WfhApprovalCard';
 import RegularisationApprovalCard, { PendingRegularisationRequest } from './RegularisationApprovalCard';
@@ -82,12 +83,6 @@ function Pagination({ page, totalPages, onChange }: { page: number; totalPages: 
 // won't show anything worth filtering, but stays available for
 // consistency.
 //
-// Layout: all pending items (leave/WFH/regularisation) are merged into
-// one combined, filtered list and rendered as a responsive grid
-// (1 col mobile, 2 tablet, 3 wide desktop) with client-side pagination,
-// rather than one full-width card per row — most cards are far narrower
-// than the page, so a single-column stack wasted a lot of horizontal
-// space and pushed later requests below the fold unnecessarily.
 export default function ApprovalsList({
   requests,
   wfhRequests = [],
@@ -111,6 +106,7 @@ export default function ApprovalsList({
   const [department, setDepartment] = useState('');
   const [kind, setKind] = useState<RequestKind>('all');
   const [page, setPage] = useState(1);
+  const [expanded, setExpanded] = useState<string | null>(null);
 
   const departments = useMemo(
     () =>
@@ -190,7 +186,7 @@ export default function ApprovalsList({
     visibleMissedPunch.length === 0;
 
   // Single combined, ordered list (leave, then WFH, then regularisation, then missed punch)
-  // so the grid + pagination below only has to deal with one array,
+  // so the queue and pagination below only have to deal with one array,
   // regardless of which tab is active.
   const combined: CombinedItem[] = useMemo(
     () => [
@@ -293,19 +289,70 @@ export default function ApprovalsList({
             Showing {rangeStart}–{rangeEnd} of {combined.length} request{combined.length === 1 ? '' : 's'}
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm">
+            <div aria-hidden="true" className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.35fr)_minmax(0,1.6fr)_6rem] gap-4 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-3 text-xs font-semibold text-[var(--text-muted)] md:grid">
+              <span>Employee</span>
+              <span>Request</span>
+              <span>Dates</span>
+            </div>
+            <ul className="divide-y divide-[var(--border)]">
             {pageItems.map((item) => {
-              if (item.kind === 'leave') {
-                return <ApprovalCard key={item.id} request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind} />;
-              }
-              if (item.kind === 'wfh') {
-                return <WfhApprovalCard key={item.id} request={item.data} canApprove={canApprove} />;
-              }
-              if (item.kind === 'regularisation') {
-                return <RegularisationApprovalCard key={item.id} request={item.data} canApprove={canApprove} />;
-              }
-              return <MissedPunchApprovalCard key={item.id} request={item.data} isHr={isHr} />;
+              const key = `${item.kind}-${item.id}`;
+              const open = expanded === key;
+              const infoOnly = item.kind === 'missed_punch';
+              const label = item.kind === 'leave' ? item.data.leaveTypeLabel
+                : item.kind === 'wfh' ? 'Work From Home'
+                : item.kind === 'regularisation' ? 'Regularisation' : 'Missed Punch';
+              const date = item.kind === 'leave' || item.kind === 'wfh'
+                ? item.data.startDate === item.data.endDate
+                  ? formatOrdinalDate(item.data.startDate)
+                  : formatOrdinalDateRange(item.data.startDate, item.data.endDate)
+                : formatOrdinalDate(item.kind === 'regularisation' ? item.data.date : item.data.exceptionDate);
+              const duration = item.kind === 'leave' || item.kind === 'wfh'
+                ? item.data.isHalfDay ? `Half day${item.data.halfDaySession ? ` · ${item.data.halfDaySession}` : ''}`
+                  : item.kind === 'leave' ? `${item.data.totalDays} ${item.data.totalDays === 1 ? 'day' : 'days'}` : null
+                : null;
+              return (
+                <li key={key}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-controls={`approval-${key}`}
+                    onClick={() => setExpanded(open ? null : key)}
+                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-3 text-left text-sm transition-colors hover:bg-[var(--bg-elevated)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] md:grid-cols-[minmax(0,2fr)_minmax(0,1.35fr)_minmax(0,1.6fr)_6rem]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block break-words font-semibold text-[var(--text-primary)]">{item.data.employeeName}</span>
+                      <span className="block text-xs text-[var(--text-muted)]">
+                        {item.data.employeeCode}{'department' in item.data && item.data.department ? ` · ${item.data.department}` : ''}
+                      </span>
+                    </span>
+                    <span className="col-start-1 text-xs font-medium text-[var(--text-primary)] md:col-start-auto md:text-sm">
+                      {label}
+                      {infoOnly && <span className="block text-xs font-normal text-[var(--text-muted)]">Auto-resolved</span>}
+                    </span>
+                    <span className="col-start-1 text-xs text-[var(--text-muted)] md:col-start-auto md:text-sm">
+                      {date}{duration && <span className="md:block md:text-xs"> · {duration}</span>}
+                    </span>
+                    <span className="col-start-2 row-start-1 inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-[var(--accent)] md:col-start-auto md:row-start-auto">
+                      {open ? 'Close' : infoOnly ? 'View' : 'Review'}
+                      <ChevronDown size={15} aria-hidden="true" className={open ? 'rotate-180' : ''} />
+                    </span>
+                  </button>
+                  <div id={`approval-${key}`} hidden={!open} className="border-t border-[var(--border)] bg-[var(--bg-elevated)]/40 px-4 py-4 sm:px-6">
+                    {open && (
+                      <>
+                        {item.kind === 'leave' && <ApprovalCard request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind} />}
+                        {item.kind === 'wfh' && <WfhApprovalCard request={item.data} canApprove={canApprove} />}
+                        {item.kind === 'regularisation' && <RegularisationApprovalCard request={item.data} canApprove={canApprove} />}
+                        {item.kind === 'missed_punch' && <MissedPunchApprovalCard request={item.data} />}
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
             })}
+            </ul>
           </div>
 
           <Pagination page={page} totalPages={totalPages} onChange={setPage} />

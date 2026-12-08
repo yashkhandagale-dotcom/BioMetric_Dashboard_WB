@@ -4,8 +4,7 @@ import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Calendar, Clock, User, Edit3, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
-import ViolationBadge from './ViolationBadge';
+import { Edit3, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
 import ConfirmDialog from '../ConfirmDialog';
 
 export type PendingApprovalRequest = {
@@ -26,19 +25,10 @@ export type PendingApprovalRequest = {
   paidBalances: { code: string; label: string; remaining: number | null }[];
 };
 
-import { formatOrdinalDate, formatOrdinalDateRange } from '@/lib/dateFormat';
-
-function formatDate(dateStr: string) {
-  return formatOrdinalDate(dateStr);
-}
+import { formatOrdinalDateRange } from '@/lib/dateFormat';
 
 function formatDateRange(start: string, end: string) {
   return formatOrdinalDateRange(start, end);
-}
-
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || 'U';
 }
 
 const FIELD_LABEL_CLASS =
@@ -218,57 +208,7 @@ export default function ApprovalCard({
   }
 
   return (
-    <div
-      className="h-full flex flex-col border border-[var(--border)] rounded-2xl p-5 space-y-4 shadow-sm hover:shadow-lg hover:border-[var(--accent)]/40 transition-all duration-200"
-      style={{
-        background: 'linear-gradient(160deg, var(--bg-card) 0%, var(--bg-elevated) 100%)',
-      }}
-    >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-500/5 text-amber-600 dark:text-amber-400 border border-amber-500/25 text-xs font-bold shadow-sm">
-            {initials(request.employeeName)}
-          </div>
-          <div className="min-w-0">
-            <p className="text-[var(--text-primary)] font-bold text-sm truncate">
-              {request.employeeName}
-            </p>
-            <p className="text-[var(--text-muted)] text-xs mt-0.5 truncate">
-              {request.employeeCode} · <span className="font-medium text-[var(--text-primary)]">{request.department}</span>
-            </p>
-          </div>
-        </div>
-
-        {request.isLwpOverride && <ViolationBadge count={1} label="LWP Policy" />}
-      </div>
-
-      {/* Metric Tiles Grid */}
-      <div className="grid grid-cols-3 gap-2 text-xs">
-        <div className="bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] rounded-xl p-2.5">
-          <p className={FIELD_LABEL_CLASS}>Leave Type</p>
-          <p className="text-[var(--text-primary)] font-bold text-sm mt-1">
-            {request.leaveTypeLabel}
-          </p>
-        </div>
-
-        <div className="bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] rounded-xl p-2.5">
-          <p className={FIELD_LABEL_CLASS}>Dates</p>
-          <p className="text-[var(--text-primary)] font-semibold text-xs mt-1">
-            {formatDateRange(request.startDate, request.endDate)}
-            {request.isHalfDay &&
-              ` (${request.halfDaySession ?? 'half day'})`}
-          </p>
-        </div>
-
-        <div className="bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] rounded-xl p-2.5">
-          <p className={FIELD_LABEL_CLASS}>Days Requested</p>
-          <p className="text-[var(--accent)] font-extrabold text-base mt-0.5 tabular-nums">
-            {request.totalDays} <span className="text-[10px] font-normal text-[var(--text-muted)]">days</span>
-          </p>
-        </div>
-      </div>
-
+    <div className="space-y-4">
       <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
         <h3 className={FIELD_LABEL_CLASS}>Available paid leave</h3>
         <dl className="mt-2 grid grid-cols-3 gap-2">

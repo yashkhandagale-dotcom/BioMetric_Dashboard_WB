@@ -70,41 +70,13 @@ export default function RegularisationApprovalCard({
   }
 
   return (
-    <div className="h-full flex flex-col bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-xl p-4 transition-colors hover:border-[var(--text-muted)]/30">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[var(--text-primary)] font-medium text-sm">
-            {request.employeeName}
-          </p>
-
-          <p className="text-[var(--text-muted)] text-xs mt-0.5">
-            {request.employeeCode}
-          </p>
-        </div>
-
-        <span className="text-[10px] font-semibold uppercase tracking-wide rounded-full px-2 py-1 bg-violet-500/15 text-violet-700 dark:text-violet-300">
-          Regularise
-        </span>
-      </div>
-
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-3 text-xs mt-3.5">
-        <div>
-          <p className={FIELD_LABEL_CLASS}>Date</p>
-
-          <p className="text-[var(--text-primary)] font-medium mt-1">
-            {formatDate(request.date)}
-          </p>
-        </div>
-
-        <div>
+    <div className="space-y-3.5">
+      <div className="text-xs">
           <p className={FIELD_LABEL_CLASS}>Requested On</p>
 
           <p className="text-[var(--text-primary)] font-medium mt-1">
             {formatDateTime(request.createdAt)}
           </p>
-        </div>
       </div>
 
       {/* Reason */}

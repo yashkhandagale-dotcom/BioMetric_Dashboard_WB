@@ -74,43 +74,13 @@ export default function WfhApprovalCard({
   }
 
   return (
-    <div className="h-full flex flex-col bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-xl p-4 transition-colors hover:border-[var(--text-muted)]/30">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[var(--text-primary)] font-medium text-sm">
-            {request.employeeName}
-          </p>
-
-          <p className="text-[var(--text-muted)] text-xs mt-0.5">
-            {request.employeeCode} · {request.department}
-          </p>
-        </div>
-
-        <span className="text-[10px] font-semibold uppercase tracking-wide rounded-full px-2 py-1 bg-sky-500/15 text-sky-700 dark:text-sky-300">
-          WFH
-        </span>
-      </div>
-
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-3 text-xs mt-3.5">
-        <div>
-          <p className={FIELD_LABEL_CLASS}>Dates</p>
-
-          <p className="text-[var(--text-primary)] font-medium mt-1">
-            {formatDateRange(request.startDate, request.endDate)}
-            {request.isHalfDay &&
-              ` (${request.halfDaySession ?? 'half day'})`}
-          </p>
-        </div>
-
-        <div>
+    <div className="space-y-3.5">
+      <div className="text-xs">
           <p className={FIELD_LABEL_CLASS}>Applied On</p>
 
           <p className="text-[var(--text-primary)] font-medium mt-1">
             {formatDate(request.appliedOn)}
           </p>
-        </div>
       </div>
 
       {/* Reason */}
