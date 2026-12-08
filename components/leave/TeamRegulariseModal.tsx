@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidatePayableDays } from '@/lib/payableDaysRevision';
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, CalendarCheck, Check, CheckSquare, Sparkles, Square, Users, X } from 'lucide-react';
@@ -83,6 +85,7 @@ export default function TeamRegulariseModal({
 
       setSuccessCount(selectedIds.length);
       setTimeout(() => {
+        invalidatePayableDays();
         router.refresh();
         onClose();
       }, 1400);

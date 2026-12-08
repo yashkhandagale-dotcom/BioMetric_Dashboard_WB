@@ -21,6 +21,7 @@ interface SkippedStats {
   holiday: number;
   approved_leave: number;
   existing_punch: number;
+  needs_review: number;
 }
 
 interface BulkResult {
@@ -30,6 +31,7 @@ interface BulkResult {
   employees_affected: number;
   days: number;
   skipped: SkippedStats;
+  needs_review: { employee_code: string; employee_name: string; date: string; reason: string }[];
   message: string;
 }
 
@@ -224,7 +226,7 @@ export default function BulkMarkAttendanceModal({ onClose }: { onClose: () => vo
               <h3 className="text-[var(--text-primary)] font-semibold text-base">Bulk Mark Attendance</h3>
             </div>
             <p className="text-[var(--text-muted)] text-xs mt-1">
-              Mark attendance for multiple employees over a date range. Weekends, holidays, approved leaves, and existing biometric records are automatically skipped.
+              Mark attendance for multiple employees. Approved leave stays in place. For half-day leave, select Present and choose the other half to mark attendance.
             </p>
           </div>
           <button
@@ -277,6 +279,22 @@ export default function BulkMarkAttendanceModal({ onClose }: { onClose: () => vo
                 </div>
               </div>
             )}
+            {!!result.needs_review?.length && (
+              <details className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2">
+                <summary className="cursor-pointer text-sm font-semibold text-amber-700 dark:text-amber-300">
+                  Needs review · {result.needs_review.length} employee-days
+                </summary>
+                <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto text-xs text-[var(--text-primary)]">
+                  {result.needs_review.map((row) => (
+                    <li key={`${row.employee_code}-${row.date}`}>
+                      <strong>{row.employee_name} ({row.employee_code}) · {row.date}</strong>
+                      <p className="text-[var(--text-muted)]">{row.reason}</p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+
             {!overwriteExisting && result.skipped.existing_punch > 0 && (
               <p className="text-emerald-200/70 pt-1">
                 {result.skipped.existing_punch} date(s) already had an attendance row and were left untouched. If any of those look wrong (e.g. a stale "Absent" row), re-run with "Overwrite existing records" checked below.

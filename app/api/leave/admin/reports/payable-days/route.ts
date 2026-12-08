@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
 
 async function handleReport(req: NextRequest) {
   const requester = await getCurrentEmployee();
-  if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+  if (!requester || (requester.role !== 'hr_super_admin')) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
   }
 
@@ -205,13 +205,14 @@ async function handleReport(req: NextRequest) {
   // 4b. Detect unmarked/unapplied absences directly from biometric attendance exceptions in [lwpWindowStart, lwpWindowEnd]
   const unmarkedAbsentCountMap = new Map<string, number>();
   try {
-    const { absentees } = await getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd);
+    const { absentees } = await getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd, { includePendingRegularisations: true });
     for (const a of absentees ?? []) {
       const current = unmarkedAbsentCountMap.get(a.employeeId) ?? 0;
       unmarkedAbsentCountMap.set(a.employeeId, current + 1);
     }
   } catch (err) {
     console.warn('Could not fetch attendance exceptions for cycle:', err);
+    return NextResponse.json({ error: 'Could not verify attendance exceptions and approved regularisations for this payroll cycle.' }, { status: 500 });
   }
 
   // 4c. Fetch current FY leave balances so HR knows if unmarked absentees have Paid Leave (SL/CL/PL) available

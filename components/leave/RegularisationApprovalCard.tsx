@@ -1,5 +1,7 @@
 'use client';
 
+import { invalidatePayableDays } from '@/lib/payableDaysRevision';
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ConfirmDialog from '../ConfirmDialog';
@@ -61,6 +63,7 @@ export default function RegularisationApprovalCard({
         return;
       }
 
+      invalidatePayableDays();
       router.refresh();
     } catch {
       setError('Could not reach the server — check your connection and retry.');

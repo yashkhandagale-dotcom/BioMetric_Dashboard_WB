@@ -49,6 +49,7 @@ export async function createRegularisation(
         regularised_date: input.date,
         reason: input.reason,
         regularised_by: input.regularisedBy,
+        status: 'approved',
       },
       { onConflict: 'employee_id,regularised_date' }
     )
@@ -225,11 +226,15 @@ export async function approveEmployeeRegularisationRequest(
     return { id: regularisationId, error: `Cannot approve a request in status '${existing.status}'.` };
   }
 
-  const { error: updateError } = await supabase
+  const { data: approved, error: updateError } = await supabase
     .from('leave_regularisations')
     .update({ status: 'approved', regularised_by: approverId })
-    .eq('id', regularisationId);
+    .eq('id', regularisationId)
+    .eq('status', 'pending')
+    .select('id')
+    .maybeSingle();
   if (updateError) return { id: regularisationId, error: updateError.message };
+  if (!approved) return { id: regularisationId, error: 'This request is no longer pending.' };
 
   await insertLeaveNotification(supabase, {
     recipient_employee_id: existing.employee_id,

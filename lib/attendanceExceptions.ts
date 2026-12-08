@@ -58,6 +58,18 @@ export async function selectAllRows<T>(
   return { data: all, error: null };
 }
 
+export function getApprovedRegularisedDays(supabase: SupabaseClient, startDate: string, endDate: string, employeeId?: string) {
+  return selectAllRows<{ employee_id: string; regularised_date: string }>((from, to) => {
+    const query = supabase.from('leave_regularisations')
+      .select('employee_id, regularised_date')
+      .eq('status', 'approved')
+      .gte('regularised_date', startDate)
+      .lte('regularised_date', endDate);
+    if (employeeId) query.eq('employee_id', employeeId);
+    return query.order('id').range(from, to);
+  });
+}
+
 // A date-range query used to be impossible to build without either
 // (a) looping the single-date logic and firing the same 6 queries once
 // PER DAY in the range (a 30-day range = 180 round trips — this is why
@@ -328,6 +340,7 @@ export async function getAttendanceExceptions(
     { data: workforceEvents, error: eventsError },
     { data: customHolidays, error: holidaysError },
     { data: resolved, error: resolvedError },
+    { data: regularised, error: regularisedError },
   ] = await Promise.all([
     selectAllRows<EmployeeRow>((from, to) =>
       supabase
@@ -361,9 +374,10 @@ export async function getAttendanceExceptions(
     // decides — see migration 0015). Without this, HR's Absentees/Half
     // Day tabs and the employee's own unmarked list would disagree.
     supabase.from('attendance_exceptions').select('employee_id, resolution, employee_choice').eq('exception_date', date),
+    getApprovedRegularisedDays(supabase, date, date),
   ]);
 
-  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError;
+  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError;
   if (firstError) {
     throw new Error(firstError.message);
   }
@@ -376,6 +390,7 @@ export async function getAttendanceExceptions(
       .filter((r) => r.resolution !== 'pending' || r.employee_choice !== null)
       .map((r) => r.employee_id)
   );
+  for (const row of regularised) alreadyResolved.add(row.employee_id);
   const holidayDatesByOffice = buildHolidayLookup((employees ?? []) as EmployeeRow[], [year], customHolidays ?? []);
 
   const absentees: AbsenteeCandidate[] = [];
@@ -450,7 +465,8 @@ export async function getAttendanceExceptionsAllPending(
 export async function getAttendanceExceptionsRange(
   supabase: SupabaseClient,
   rangeStart: string,
-  rangeEnd: string
+  rangeEnd: string,
+  options?: { includePendingRegularisations?: boolean },
 ): Promise<ExceptionRangeResult> {
   const startDate = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
   const endDate = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
@@ -468,6 +484,7 @@ export async function getAttendanceExceptionsRange(
     { data: workforceEvents, error: eventsError },
     { data: customHolidays, error: holidaysError },
     { data: resolved, error: resolvedError },
+    { data: regularised, error: regularisedError },
   ] = await Promise.all([
     selectAllRows<EmployeeRow>((from, to) =>
       supabase
@@ -520,9 +537,10 @@ export async function getAttendanceExceptionsRange(
         .lte('exception_date', endDate)
         .range(from, to)
     ),
+    getApprovedRegularisedDays(supabase, startDate, endDate),
   ]);
 
-  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError;
+  const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError;
   if (firstError) {
     throw new Error(firstError.message);
   }
@@ -555,8 +573,14 @@ export async function getAttendanceExceptionsRange(
   }
 
   const resolvedByDate = new Map<string, Set<string>>();
+  for (const row of regularised) {
+    const employees = resolvedByDate.get(row.regularised_date) ?? new Set<string>();
+    employees.add(row.employee_id);
+    resolvedByDate.set(row.regularised_date, employees);
+  }
   for (const r of resolved ?? []) {
     if (r.resolution === 'pending' && r.employee_choice === null) continue; // still genuinely unmarked
+    if (options?.includePendingRegularisations && r.resolution === 'pending' && r.employee_choice === 'regularise') continue;
     const set = resolvedByDate.get(r.exception_date) ?? new Set<string>();
     set.add(r.employee_id);
     resolvedByDate.set(r.exception_date, set);

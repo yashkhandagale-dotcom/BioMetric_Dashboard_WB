@@ -3,9 +3,26 @@ import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getPredefinedHolidays } from '@/lib/predefinedHolidays';
 import { isPunchTimeValid } from '@/lib/parseCSV';
+import { selectAllRows } from '@/lib/attendanceExceptions';
 
 const MONTH_NAMES = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const UPSERT_BATCH_SIZE = 500;
+
+type LeaveCoverage = {
+  employee_id: string;
+  start_date: string;
+  end_date: string;
+  is_half_day: boolean;
+  half_day_session: 'AM' | 'PM' | null;
+};
+
+type ExistingPunch = {
+  employee_code: string;
+  date: string;
+  office_code: string;
+  in_time: string | null;
+  out_time: string | null;
+};
 
 function expandDateRange(start: string, end: string): string[] {
   const dates: string[] = [];
@@ -27,7 +44,7 @@ function isWeekend(dateStr: string): boolean {
 
 export async function POST(req: NextRequest) {
   const requester = await getCurrentEmployee();
-  if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+  if (!requester || (requester.role !== 'hr_super_admin')) {
     return NextResponse.json({ error: 'Not authorized. HR privileges required.' }, { status: 403 });
   }
 
@@ -58,6 +75,9 @@ export async function POST(req: NextRequest) {
 
   if (!status || (status !== 'Present' && status !== 'Absent')) {
     return NextResponse.json({ error: 'Status must be "Present" or "Absent"' }, { status: 400 });
+  }
+  if (!['full', 'half'].includes(day_type) || (day_type === 'half' && !['first_half', 'second_half'].includes(half_day_session))) {
+    return NextResponse.json({ error: 'Choose a valid attendance duration and session.' }, { status: 400 });
   }
   if (!start_date || !end_date) {
     return NextResponse.json({ error: 'Start and end dates are required' }, { status: 400 });
@@ -120,40 +140,46 @@ export async function POST(req: NextRequest) {
   }
 
   // 3. Fetch approved or auto_lwp leave requests overlapping the range
-  const { data: leaveRequests, error: leaveError } = await service
+  const { data: leaveRequests, error: leaveError } = await selectAllRows<LeaveCoverage>((from, to) => service
     .from('leave_requests')
-    .select('employee_id, start_date, end_date')
+    .select('employee_id, start_date, end_date, is_half_day, half_day_session')
     .in('employee_id', empIds)
     .in('status', ['approved', 'auto_lwp'])
     .lte('start_date', end_date)
-    .gte('end_date', start_date);
+    .gte('end_date', start_date)
+    .order('id')
+    .range(from, to)
+    .returns<LeaveCoverage[]>());
 
   if (leaveError) {
     return NextResponse.json({ error: `Failed to fetch leaves: ${leaveError.message}` }, { status: 400 });
   }
 
-  const leavesByEmployee = new Map<string, { start: string; end: string }[]>();
+  const leavesByEmployee = new Map<string, LeaveCoverage[]>();
   for (const lr of leaveRequests ?? []) {
     const existing = leavesByEmployee.get(lr.employee_id) ?? [];
-    existing.push({ start: lr.start_date, end: lr.end_date });
+    existing.push(lr);
     leavesByEmployee.set(lr.employee_id, existing);
   }
 
   // 4. Fetch existing attendance records to protect real biometric punches
-  const { data: existingAttendance, error: attError } = await service
+  const { data: existingAttendance, error: attError } = await selectAllRows<ExistingPunch>((from, to) => service
     .from('attendance_records')
-    .select('employee_code, date, office_code, in_time, out_time, punch_count, punch_records, status')
+    .select('employee_code, date, office_code, in_time, out_time')
     .in('employee_code', empCodes)
     .gte('date', start_date)
-    .lte('date', end_date);
+    .lte('date', end_date)
+    .order('id')
+    .range(from, to)
+    .returns<ExistingPunch[]>());
 
   if (attError) {
     return NextResponse.json({ error: `Failed to check existing attendance: ${attError.message}` }, { status: 400 });
   }
 
-  const existingAttendanceMap = new Map<string, any>();
+  const existingAttendanceMap = new Map<string, ExistingPunch>();
   for (const att of existingAttendance ?? []) {
-    existingAttendanceMap.set(`${att.employee_code}__${att.date}`, att);
+    existingAttendanceMap.set(`${att.employee_code}__${att.date}__${att.office_code}`, att);
   }
 
   // 5. Run exclusion check pass
@@ -161,6 +187,8 @@ export async function POST(req: NextRequest) {
   let skippedHoliday = 0;
   let skippedLeave = 0;
   let skippedExistingPunch = 0;
+  const needsReview: { employee_code: string; employee_name: string; date: string; reason: string }[] = [];
+  const requestedSession = half_day_session === 'first_half' ? 'AM' : 'PM';
 
   const validRecords: any[] = [];
   const neededMonthKeys = new Map<string, { key: string; office_code: string; month: string; year: string }>();
@@ -182,15 +210,32 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // 5c. Skip approved/pre-marked leave
-      const hasApprovedLeave = empLeaves.some((lr) => date >= lr.start && date <= lr.end);
-      if (hasApprovedLeave) {
-        skippedLeave++;
-        continue;
+      const coveringLeave = empLeaves.filter((leave) => date >= leave.start_date && date <= leave.end_date);
+      if (coveringLeave.length > 0) {
+        const sessions = new Set(coveringLeave.map((leave) => leave.half_day_session));
+        if (coveringLeave.some((leave) => !leave.is_half_day) || (sessions.has('AM') && sessions.has('PM'))) {
+          skippedLeave++;
+          continue;
+        }
+
+        const canMarkWorkingHalf = status === 'Present' && day_type === 'half'
+          && !sessions.has(null) && !sessions.has(requestedSession);
+        if (!canMarkWorkingHalf) {
+          const leaveSession = sessions.has('AM') ? 'AM' : 'PM';
+          needsReview.push({
+            employee_code: emp.employee_code,
+            employee_name: emp.full_name,
+            date,
+            reason: sessions.has(null)
+              ? 'Approved half-day leave has no AM or PM session.'
+              : `Approved ${leaveSession} leave. Review the ${leaveSession === 'AM' ? 'PM' : 'AM'} working half separately.`,
+          });
+          continue;
+        }
       }
 
       // 5d. Skip existing real biometric punch
-      const existing = existingAttendanceMap.get(`${emp.employee_code}__${date}`);
+      const existing = existingAttendanceMap.get(`${emp.employee_code}__${date}__${emp.office}`);
       if (existing && !overwrite_existing_punch) {
         // Bug fix: this used to also treat `punch_count > 0` and any
         // non-empty `punch_records` as proof of a "real" punch — but a
@@ -327,13 +372,14 @@ export async function POST(req: NextRequest) {
   }
 
   const totalRequested = employees.length * dates.length;
-  const totalSkipped = skippedWeeklyOff + skippedHoliday + skippedLeave + skippedExistingPunch;
+  const totalSkipped = skippedWeeklyOff + skippedHoliday + skippedLeave + skippedExistingPunch + needsReview.length;
 
   const skipReasons: string[] = [];
   if (skippedWeeklyOff > 0) skipReasons.push(`${skippedWeeklyOff} weekly-offs`);
   if (skippedHoliday > 0) skipReasons.push(`${skippedHoliday} holidays`);
   if (skippedLeave > 0) skipReasons.push(`${skippedLeave} approved leaves`);
   if (skippedExistingPunch > 0) skipReasons.push(`${skippedExistingPunch} existing biometric punches`);
+  if (needsReview.length > 0) skipReasons.push(`${needsReview.length} need review`);
 
   const skipSummary = skipReasons.length > 0 ? ` (${skipReasons.join(', ')})` : '';
   const message = `Recorded ${writtenCount} attendance row(s) across ${employees.length} employee(s) over ${dates.length} day(s). ${totalSkipped} date(s) skipped${skipSummary}.`;
@@ -350,7 +396,9 @@ export async function POST(req: NextRequest) {
       holiday: skippedHoliday,
       approved_leave: skippedLeave,
       existing_punch: skippedExistingPunch,
+      needs_review: needsReview.length,
     },
+    needs_review: needsReview,
     message,
   });
 }

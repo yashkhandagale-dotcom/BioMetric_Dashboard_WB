@@ -2,7 +2,7 @@
 import { isPunchlessWeekend } from '../parseCSV';
 import { computeEmployeeKPIs, type ComparisonKPIs } from '../useDashboardData';
 import { getPredefinedHolidays } from '../predefinedHolidays';
-import { selectAllRows } from '../attendanceExceptions';
+import { getApprovedRegularisedDays, selectAllRows } from '../attendanceExceptions';
 import { mapTrackerLeaveType, TrackerLeaveTypeCode } from './leaveTypeMap';
 import { DEFAULT_THRESHOLDS } from '../settings';
 import type { AttendanceRecord, Holiday, LeaveRecord, LeaveType } from '../types';
@@ -90,7 +90,7 @@ export async function getEmployeeAttendanceKPIs(
     };
   }
 
-  const [{ data: attendanceRows, error: attError }, { data: leaveRows, error: leaveError }, { data: customHolidays, error: holError }] =
+  const [{ data: attendanceRows, error: attError }, { data: leaveRows, error: leaveError }, { data: customHolidays, error: holError }, { data: regularisedDays, error: regularisedError }] =
     await Promise.all([
       selectAllRows<AttendanceRow>((from, to) =>
         supabase
@@ -114,9 +114,10 @@ export async function getEmployeeAttendanceKPIs(
         .eq('office_code', employee.office)
         .gte('date', startDate)
         .lte('date', endDate),
+      getApprovedRegularisedDays(supabase, startDate, endDate, employeeId),
     ]);
 
-  const firstError = attError || leaveError || holError;
+  const firstError = attError || leaveError || holError || regularisedError;
   if (firstError) {
     return { kpis: emptyKPIs(), recordCount: 0, error: { message: firstError.message } };
   }
@@ -209,6 +210,28 @@ export async function getEmployeeAttendanceKPIs(
       punchCount: undefined,
     });
     existingDates.add(d);
+  }
+  for (const { regularised_date: date } of regularisedDays) {
+    if (isWeekendLocal(date) || isHolidayLocal(date, holidays) || leaveMap.has(`${employee.employee_code}__${date}`)) continue;
+    const existing = records.find((record) => record.date === date);
+    if (existing) {
+      existing.status = 'Present (Regularised)';
+      existing.isShortDay = false;
+    } else {
+      records.push({
+        date,
+        employeeCode: employee.employee_code,
+        employeeName: '',
+        department: '',
+        inTime: '',
+        outTime: '',
+        status: 'Present (Regularised)',
+        lateBy: '',
+        earlyBy: '',
+        duration: '0:00',
+        officeCode: employee.office,
+      });
+    }
   }
   records.sort((a, b) => a.date.localeCompare(b.date));
 

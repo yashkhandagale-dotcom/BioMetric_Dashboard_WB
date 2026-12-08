@@ -3,6 +3,7 @@ import { AttendanceRecord, ColumnMapping, UploadedMonth } from './types';
 import { applyEmployeeDirectory, ensureEmployeesFromAttendance, isEmployeeDeleted } from './employeeStore';
 import { createClient } from './supabase/client';
 import { durationToMinutes, isPunchlessWeekend, normalizeDate } from './parseCSV';
+import { isWeekend, isNonWorkingDay, getHolidayDateSet } from './workingDaysCalculator';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // This file used to be pure localStorage. It's now backed by Supabase,
@@ -283,6 +284,65 @@ function invalidateMonthRecordsCache(monthKey?: string) {
 const ATTENDANCE_RECORD_SELECT_COLUMNS =
   'date, employee_code, employee_name, department, in_time, out_time, status, punch_records, late_by, early_by, overtime, duration, office_code, punch_count, is_short_day, extra_fields, late_is_estimated, early_is_estimated';
 
+type RegularisedAttendanceRow = {
+  regularised_date: string;
+  employee: { employee_code: string; full_name: string; department: string; office: string };
+};
+
+async function withRegularisedAttendance(
+  records: AttendanceRecord[],
+  range: { from: string | null; to: string | null },
+  scope: { office?: string; employeeCodes?: string[] },
+): Promise<AttendanceRecord[]> {
+  const supabase = createClient();
+  const approved = await selectAllRows<RegularisedAttendanceRow>((from, to) => {
+    const query = supabase.from('leave_regularisations')
+      .select('regularised_date, employee:employees!leave_regularisations_employee_id_fkey!inner(employee_code, full_name, department, office)')
+      .eq('status', 'approved')
+      .eq('employee.is_deleted', false);
+    if (range.from) query.gte('regularised_date', range.from);
+    if (range.to) query.lte('regularised_date', range.to);
+    if (scope.office) query.eq('employee.office', scope.office);
+    if (scope.employeeCodes) query.in('employee.employee_code', scope.employeeCodes);
+    return query.order('id').range(from, to).returns<RegularisedAttendanceRow[]>();
+  }, { throwOnError: true });
+
+  const active = new Map(records.map((row) => [`${row.employeeCode}__${row.date}`, row]));
+  const customHolidayKeys = new Set<string>();
+  const holidayDates = new Map<string, Set<string>>();
+  const eligible = approved.filter((row) => !isWeekend(row.regularised_date));
+  if (eligible.length > 0) {
+    const offices = Array.from(new Set(eligible.map((row) => row.employee.office)));
+    const dates = eligible.map((row) => row.regularised_date).sort();
+    const holidays = await selectAllRows<{ office_code: string; date: string }>((from, to) =>
+      supabase.from('custom_holidays').select('office_code, date')
+        .in('office_code', offices).gte('date', dates[0]).lte('date', dates[dates.length - 1])
+        .order('id').range(from, to), { throwOnError: true });
+    for (const row of holidays) customHolidayKeys.add(`${row.office_code}__${row.date}`);
+  }
+  for (const { regularised_date: date, employee } of eligible) {
+    const year = Number(date.slice(0, 4));
+    const officeYear = `${employee.office}__${year}`;
+    if (!holidayDates.has(officeYear)) holidayDates.set(officeYear, getHolidayDateSet(employee.office, [year]));
+    if (isNonWorkingDay(date, employee.office, holidayDates.get(officeYear)) || customHolidayKeys.has(`${employee.office}__${date}`)) continue;
+    const key = `${employee.employee_code}__${date}`;
+    const existing = active.get(key);
+    if (existing) {
+      existing.status = 'Present (Regularised)';
+      existing.isShortDay = false;
+    } else {
+      const row: AttendanceRecord = {
+        date, employeeCode: employee.employee_code, employeeName: employee.full_name,
+        department: employee.department, officeCode: employee.office,
+        status: 'Present (Regularised)', inTime: '', outTime: '', duration: '0:00', lateBy: '', earlyBy: '',
+      };
+      active.set(key, row);
+      records.push(row);
+    }
+  }
+  return records;
+}
+
 export async function getRecords(monthKey: string): Promise<AttendanceRecord[]> {
   let data = monthRecordsCache.get(monthKey);
   if (!data) {
@@ -299,7 +359,11 @@ export async function getRecords(monthKey: string): Promise<AttendanceRecord[]> 
   const records = data.map(fromDbRow);
   // Overlay any HR-made department reassignments / deletions — non-destructive,
   // the underlying DB rows are never touched by this.
-  return applyEmployeeDirectory(records);
+  const [year, month, office] = monthKey.split('_');
+  if (!year || !month || !office) return applyEmployeeDirectory(records);
+  const start = `${year}-${month.padStart(2, '0')}-01`;
+  const end = new Date(Date.UTC(Number(year), Number(month), 0)).toISOString().slice(0, 10);
+  return applyEmployeeDirectory(await withRegularisedAttendance(records, { from: start, to: end }, { office }));
 }
 
 export async function getAllRecords(): Promise<AttendanceRecord[]> {
@@ -345,7 +409,9 @@ export async function getTeamRecords(
       )
     )
   );
-  return applyEmployeeDirectory(perChunk.flat().map(fromDbRow));
+  const overlaid = await Promise.all(perChunk.map((rows, index) =>
+    withRegularisedAttendance(rows.map(fromDbRow), dateRange ?? { from: null, to: null }, { employeeCodes: chunks[index] })));
+  return applyEmployeeDirectory(overlaid.flat());
 }
 
 // One employee's records from every uploaded month (same office), sorted
