@@ -49,6 +49,12 @@ function minsToTimeStr(minsFromMidnight: number): string {
 }
 
 function getStatusBadge(status: string, isShortDay: boolean | undefined, lateMin: number, earlyMin: number, leave?: LeaveRecord) {
+  const s = status.toLowerCase();
+  const regularisedBadge = s === 'present (regularised)' ? (
+    <span className="inline-flex rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+      Regularised
+    </span>
+  ) : null;
   // Bug fix: a multi-day leave request is expanded into a LeaveRecord for
   // every calendar day it spans, including weekly-offs that happen to fall
   // inside that span — but the "On Leave" summary count (absentDays /
@@ -61,9 +67,14 @@ function getStatusBadge(status: string, isShortDay: boolean | undefined, lateMin
   // keeps this list in agreement with the aggregate count.
   if (leave && !isWeeklyOff(status)) {
     const label = leaveLabelFor(leave.leaveType, leave.halfDayLeaveType);
-    return <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${LEAVE_COLORS[leave.leaveType]}`}>{label}</span>;
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1">
+        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${LEAVE_COLORS[leave.leaveType]}`}>{label}</span>
+        {leave.leaveType === 'half_day' && regularisedBadge}
+      </span>
+    );
   }
-  const s = status.toLowerCase();
+  if (regularisedBadge) return regularisedBadge;
   if (s.includes('sick')) return <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${LEAVE_COLORS.sick}`}>Sick Leave</span>;
   if (s.includes('planned')) return <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${LEAVE_COLORS.planned}`}>Planned Leave</span>;
   if (s.includes('casual')) return <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${LEAVE_COLORS.casual}`}>Casual Leave</span>;
