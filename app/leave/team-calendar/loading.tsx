@@ -1,10 +1,11 @@
-import { LeaveCardsSkeleton, LeaveHeaderSkeleton } from '@/components/leave/LeavePageSkeleton';
+import { LeaveHeaderSkeleton, LeaveTableSkeleton } from '@/components/leave/LeavePageSkeleton';
 
 export default function TeamLeaveLoading() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <LeaveHeaderSkeleton />
-      <LeaveCardsSkeleton count={2} cols="grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" />
+      <div aria-hidden="true" className="h-24 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] motion-safe:animate-pulse" />
+      <LeaveTableSkeleton rows={5} cols={2} />
     </div>
   );
 }

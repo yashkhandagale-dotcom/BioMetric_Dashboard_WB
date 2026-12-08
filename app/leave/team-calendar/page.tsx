@@ -1,4 +1,4 @@
-import { CalendarCheck, CalendarDays, CalendarRange, Users } from 'lucide-react';
+import { CalendarCheck, CalendarDays, Users } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 import { formatOrdinalDate, formatOrdinalDateRange, formatOrdinalDateWithWeekday } from '@/lib/dateFormat';
@@ -7,6 +7,7 @@ import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { redirect } from 'next/navigation';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { isNonWorkingDay, getHolidayDateSet } from '@/lib/workingDaysCalculator';
+import UpcomingLeaveTable from './UpcomingLeaveTable';
 
 interface TeamLeaveRow {
   id: string;
@@ -89,9 +90,20 @@ export default async function TeamCalendarPage() {
           Team leave could not be loaded. Refresh to try again.
         </p>
       ) : (
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div className="space-y-5">
           <TeamLeaveList today={today} rows={onLeaveToday} showOffice={allOffices} />
-          <TeamLeaveList rows={upcoming} showOffice={allOffices} />
+          <UpcomingLeaveTable
+            showOffice={allOffices}
+            entries={upcoming.map((row) => ({
+              id: row.id,
+              name: row.teammate.full_name,
+              office: allOffices ? row.teammate.office : undefined,
+              startDate: row.start_date,
+              endDate: row.end_date,
+              isHalfDay: row.is_half_day,
+              halfDaySession: row.half_day_session,
+            }))}
+          />
         </div>
       )}
     </div>
@@ -101,40 +113,32 @@ export default async function TeamCalendarPage() {
 const monthLabel = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
 
 function TeamLeaveList({ today, rows, showOffice }: {
-  today?: string;
+  today: string;
   rows: TeamLeaveRow[];
   showOffice: boolean;
 }) {
-  const Icon = today ? CalendarCheck : CalendarRange;
-
   return (
     <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm">
       <header className="flex items-center gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-5 py-4">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/10 text-[var(--accent)]">
-          <Icon size={18} aria-hidden="true" />
+          <CalendarCheck size={18} aria-hidden="true" />
         </span>
         <div className="min-w-0">
           <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-            {today ? 'On leave today' : 'Upcoming approved leave'}
+            On leave today
           </h2>
-          {today && (
-            <time dateTime={today} className="mt-0.5 block text-sm text-[var(--text-muted)]">
-              {formatOrdinalDateWithWeekday(today)}
-            </time>
-          )}
+          <time dateTime={today} className="mt-0.5 block text-sm text-[var(--text-muted)]">
+            {formatOrdinalDateWithWeekday(today)}
+          </time>
         </div>
       </header>
       {rows.length === 0 ? (
-        <div className="flex min-h-36 flex-col items-center justify-center gap-3 px-5 py-7 text-center">
-          <span className="flex size-10 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-            <CalendarDays size={18} aria-hidden="true" />
-          </span>
-          <p className="text-sm text-[var(--text-muted)]">
-            {today ? 'No approved leave today.' : 'No upcoming approved leave.'}
-          </p>
+        <div className="flex items-center gap-2.5 px-5 py-4 text-sm text-[var(--text-muted)]">
+          <CalendarDays size={16} aria-hidden="true" />
+          <p>No approved leave today.</p>
         </div>
       ) : (
-        <ul className="divide-y divide-[var(--border)] px-5">
+        <ul className="max-h-64 divide-y divide-[var(--border)] overflow-y-auto px-5">
           {rows.map((row) => (
             <li key={row.id} className="flex items-center gap-3 py-3.5">
               <div aria-hidden="true" className="flex w-12 shrink-0 flex-col items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] py-1.5">
