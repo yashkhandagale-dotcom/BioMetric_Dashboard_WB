@@ -3,7 +3,6 @@ import { ClipboardCheck, AlertCircle } from 'lucide-react';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
-import { listRegularisationsForEmployees } from '@/lib/leaveSupabase/regularisation';
 import type { ApprovalRequestSummary } from '@/components/leave/ApprovalsList';
 import ApprovalsList from '@/components/leave/ApprovalsList';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
@@ -17,15 +16,11 @@ export const dynamic = 'force-dynamic';
 
 type PendingRow = {
   id: string;
-  employee_id: string;
   start_date: string;
   end_date: string;
   is_half_day: boolean;
   half_day_session: string | null;
   total_days: number;
-  reason: string;
-  is_lwp_override: boolean;
-  lwp_override_reason: string | null;
   employees: { full_name: string; employee_code: string; department: string; reporting_lead_id: string | null } | null;
   leave_types: { code: string; display_name: string } | null;
 };
@@ -60,12 +55,28 @@ type RawMissedPunchRow = {
 // card data now). HR/HR-super-admin can also land here to review across
 // all managers (mirrors the approve/reject routes' own HR-override
 // authorization) — everyone else is redirected home.
-export default async function LeaveApprovalsHome() {
+const PAGE_SIZE = 9;
+const KINDS = ['leave', 'wfh', 'regularisation', 'missed_punch'] as const;
+type QueueKind = (typeof KINDS)[number];
+type RegularisationQueueRow = {
+  id: string;
+  regularised_date: string;
+  reason: string;
+  created_at: string;
+  employees: { full_name: string; employee_code: string } | null;
+};
+
+export default async function LeaveApprovalsHome({ searchParams }: {
+  searchParams: Promise<{ page?: string; kind?: string; search?: string; department?: string }>;
+}) {
+  const params = await searchParams;
+  const requestedPage = Math.max(1, Number.parseInt(params.page ?? '', 10) || 1);
+  const selectedKind = KINDS.find((kind) => kind === params.kind) ?? 'all';
   const employee = await getCurrentEmployee();
   if (!employee) {
     redirect('/leave/login');
   }
-  const isHr = employee.role === 'hr' || employee.role === 'hr_super_admin';
+  const isHr = employee.role === 'hr_super_admin';
   const isHrSuperAdmin = employee.role === 'hr_super_admin';
   const isLead = employee.role === 'lead';
   const isManager = employee.role === 'manager';
@@ -83,89 +94,80 @@ export default async function LeaveApprovalsHome() {
   // enforced below in the application layer, not via RLS.
   const queryClient = isHr ? createLeaveServiceClient() : supabase;
 
-  // Manager's queue is scoped by department (department_managers — see
-  // getManagedEmployeeIds's own comment for why that's the correct field,
-  // not reporting_manager_id), computed before building the query since
-  // Supabase's query builder can't express "IN this dynamically-sized set
-  // of ids" as a single filter chained after an inner join the same way
-  // Manager's queue is scoped by department (department_managers — see
-  // getManagedEmployeeIds's own comment for why that's the correct field,
-  // not reporting_manager_id).
-  let managedIds: string[] = [];
-  let regularisationEmployeeIds: string[] = [];
 
-  if (isManager) {
-    const { employeeIds } = await getManagedEmployeeIds(supabase, employee.id);
-    managedIds = employeeIds;
-    regularisationEmployeeIds = employeeIds;
-  } else if (isHr) {
-    const { data: allEmployees } = await queryClient.from('employees').select('id');
-    regularisationEmployeeIds = (allEmployees ?? []).map((e) => e.id);
-  } else if (isLead) {
-    const { data: reports } = await supabase.from('employees').select('id').eq('reporting_lead_id', employee.id);
-    regularisationEmployeeIds = (reports ?? []).map((r) => r.id);
-  }
-
-  let query = queryClient
-    .from('leave_requests')
-    .select(
-      `
-      id, employee_id, start_date, end_date, is_half_day, half_day_session,
-      total_days,
-      employees!leave_requests_employee_id_fkey!inner ( full_name, employee_code, department, reporting_lead_id ),
-      leave_types ( code, display_name )
-    `
-    )
-    .eq('status', 'pending')
-    .order('start_date', { ascending: true });
-
-  let wfhQuery = queryClient
-    .from('wfh_requests')
-    .select(
-      `id, start_date, end_date, is_half_day, half_day_session, reason, applied_on,
-       employees!wfh_requests_employee_id_fkey!inner ( full_name, employee_code, department, reporting_lead_id )`
-    )
-    .eq('status', 'pending')
-    .order('start_date', { ascending: true });
-
-  let mpQuery = queryClient
-    .from('attendance_exceptions')
-    .select(
-      `id, employee_id, exception_date, exception_type, first_punch, last_punch, employee_note, updated_at,
-       employees!attendance_exceptions_employee_id_fkey!inner ( full_name, employee_code, department, reporting_lead_id )`
-    )
-    .eq('employee_choice', 'missed_punch')
-    .order('exception_date', { ascending: false });
-
-  if (isLead) {
-    query = query.eq('employees.reporting_lead_id', employee.id);
-    wfhQuery = wfhQuery.eq('employees.reporting_lead_id', employee.id);
-    mpQuery = mpQuery.eq('employees.reporting_lead_id', employee.id);
-  } else if (isManager) {
-    if (managedIds.length > 0) {
-      query = query.in('employee_id', managedIds);
-      wfhQuery = wfhQuery.in('employee_id', managedIds);
-      mpQuery = mpQuery.in('employee_id', managedIds);
-    } else {
-      const dummyId = '00000000-0000-0000-0000-000000000000';
-      query = query.eq('employee_id', dummyId);
-      wfhQuery = wfhQuery.eq('employee_id', dummyId);
-      mpQuery = mpQuery.eq('employee_id', dummyId);
-    }
-  }
-
-  // PERF: Execute all 4 approval queue data queries in parallel
-  const [
-    { data: pending, error },
-    { data: pendingWfh, error: wfhError },
-    { rows: regularisationRows },
-    { data: rawMissedPunches, error: mpError },
-  ] = await Promise.all([
-    query.returns<PendingRow[]>(),
-    wfhQuery.returns<PendingWfhRow[]>(),
-    listRegularisationsForEmployees(queryClient, regularisationEmployeeIds),
-    mpQuery.returns<RawMissedPunchRow[]>(),
+  const search = isHr && typeof params.search === 'string' ? params.search.trim().slice(0, 80) : '';
+  const department = isHr && typeof params.department === 'string' ? params.department : '';
+  const term = search.replace(/[^\p{L}\p{N} '\-]/gu, '').trim();
+  const [managed, departmentRows] = await Promise.all([
+    isManager ? getManagedEmployeeIds(supabase, employee.id) : null,
+    isHr ? queryClient.from('employees').select('department').eq('is_deleted', false) : null,
   ]);
+  const departments = Array.from(new Set((departmentRows?.data ?? []).map((row) => row.department).filter(Boolean))).sort();
+  const managedIds = managed?.employeeIds ?? [];
+  const emptyTeamId = '00000000-0000-0000-0000-000000000000';
+
+  function scopedQueries(head: boolean) {
+    const options = { head, count: head ? 'exact' as const : undefined };
+    const queries = {
+      leave: queryClient.from('leave_requests')
+        .select('id, start_date, end_date, is_half_day, half_day_session, total_days, employees!leave_requests_employee_id_fkey!inner(full_name, employee_code, department), leave_types!inner(code, display_name)', options)
+        .eq('status', 'pending').order('start_date').order('id'),
+      wfh: queryClient.from('wfh_requests')
+        .select('id, start_date, end_date, is_half_day, half_day_session, reason, applied_on, employees!wfh_requests_employee_id_fkey!inner(full_name, employee_code, department)', options)
+        .eq('status', 'pending').order('start_date').order('id'),
+      regularisation: queryClient.from('leave_regularisations')
+        .select('id, regularised_date, reason, created_at, employees!leave_regularisations_employee_id_fkey!inner(full_name, employee_code, department)', options)
+        .eq('status', 'pending').order('regularised_date', { ascending: false }).order('id'),
+      missed_punch: queryClient.from('attendance_exceptions')
+        .select('id, employee_id, exception_date, exception_type, first_punch, last_punch, employee_note, updated_at, employees!attendance_exceptions_employee_id_fkey!inner(full_name, employee_code, department)', options)
+        .eq('employee_choice', 'missed_punch').order('exception_date', { ascending: false }).order('id'),
+    };
+    for (const kind of KINDS) {
+      const query = queries[kind];
+      if (isLead) query.eq('employees.reporting_lead_id', employee!.id);
+      if (isManager) query.in('employee_id', managedIds.length ? managedIds : [emptyTeamId]);
+      if (department) query.eq('employees.department', department);
+      if (term) query.or('full_name.ilike.*' + term + '*,employee_code.ilike.*' + term + '*', { referencedTable: 'employees' });
+    }
+    return queries;
+  }
+
+  const countQueries = scopedQueries(true);
+  const countResults = await Promise.all(KINDS.map((kind) => countQueries[kind]));
+  const counts = { leave: countResults[0].count ?? 0, wfh: countResults[1].count ?? 0,
+    regularisation: countResults[2].count ?? 0, missed_punch: countResults[3].count ?? 0 };
+  const kinds: readonly QueueKind[] = selectedKind === 'all' ? KINDS : [selectedKind];
+  const totalRows = kinds.reduce((total, kind) => total + counts[kind], 0);
+  const page = Math.min(requestedPage, Math.max(1, Math.ceil(totalRows / PAGE_SIZE)));
+  const ranges = new Map<QueueKind, [number, number]>();
+  let skip = (page - 1) * PAGE_SIZE;
+  let remaining = PAGE_SIZE;
+  for (const kind of kinds) {
+    if (skip >= counts[kind]) { skip -= counts[kind]; continue; }
+    if (remaining === 0) break;
+    const length = Math.min(counts[kind] - skip, remaining);
+    ranges.set(kind, [skip, skip + length - 1]);
+    remaining -= length;
+    skip = 0;
+  }
+
+  const queries = scopedQueries(false);
+  const leaveRange = ranges.get('leave');
+  const wfhRange = ranges.get('wfh');
+  const regRange = ranges.get('regularisation');
+  const punchRange = ranges.get('missed_punch');
+  const [leaveResult, wfhResult, regResult, punchResult] = await Promise.all([
+    leaveRange ? queries.leave.range(...leaveRange).returns<PendingRow[]>() : null,
+    wfhRange ? queries.wfh.range(...wfhRange).returns<PendingWfhRow[]>() : null,
+    regRange ? queries.regularisation.range(...regRange).returns<RegularisationQueueRow[]>() : null,
+    punchRange ? queries.missed_punch.range(...punchRange).returns<RawMissedPunchRow[]>() : null,
+  ]);
+  const pending = leaveResult?.data;
+  const pendingWfh = wfhResult?.data;
+  const rawMissedPunches = punchResult?.data;
+  const error = leaveResult?.error ?? countResults[0].error;
+  const wfhError = wfhResult?.error ?? countResults[1].error;
+  const otherError = managed?.error || regResult?.error || punchResult?.error || countResults[2].error || countResults[3].error;
 
   const rows = (pending ?? []).filter((r) => r.employees && r.leave_types);
 
@@ -184,15 +186,15 @@ export default async function LeaveApprovalsHome() {
       appliedOn: r.applied_on,
     }));
 
-  const regularisationRequests: PendingRegularisationRequest[] = regularisationRows
-    .filter((r) => r.status === 'pending')
+  const regularisationRequests: PendingRegularisationRequest[] = (regResult?.data ?? [])
+    .filter((r) => r.employees)
     .map((r) => ({
       id: r.id,
-      employeeName: r.employeeName,
-      employeeCode: r.employeeCode,
-      date: r.date,
+      employeeName: r.employees!.full_name,
+      employeeCode: r.employees!.employee_code,
+      date: r.regularised_date,
       reason: r.reason,
-      createdAt: r.createdAt,
+      createdAt: r.created_at,
     }));
 
   const requests: ApprovalRequestSummary[] = rows.map((r) => {
@@ -228,7 +230,7 @@ export default async function LeaveApprovalsHome() {
       submittedAt: r.updated_at,
     }));
 
-  const totalPending = requests.length + wfhRequests.length + regularisationRequests.length;
+  const totalPending = counts.leave + counts.wfh + counts.regularisation;
 
   // Raw Postgres/PostgREST error text (relationship names, constraint
   // names, etc.) is an implementation detail, not something a manager
@@ -236,8 +238,8 @@ export default async function LeaveApprovalsHome() {
   // show a plain, actionable message in the UI instead.
   if (error) console.error('[LeaveApprovalsHome] leave_requests query failed:', error);
   if (wfhError) console.error('[LeaveApprovalsHome] wfh_requests query failed:', wfhError);
-  if (mpError) console.error('[LeaveApprovalsHome] attendance_exceptions query failed:', mpError);
-  const anyLoadError = error || wfhError;
+  if (otherError) console.error('[LeaveApprovalsHome] attendance query failed:', otherError);
+  const anyLoadError = error || wfhError || otherError;
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -264,12 +266,16 @@ export default async function LeaveApprovalsHome() {
               ? 'Could not load some pending leave and WFH requests. Please refresh, or contact support if this persists.'
               : error
                 ? 'Could not load pending leave requests. Please refresh, or contact support if this persists.'
-                : 'Could not load pending WFH requests. Please refresh, or contact support if this persists.'}
+                : wfhError
+                  ? 'Could not load pending WFH requests. Please refresh to try again.'
+                  : 'Could not load attendance requests. Please refresh to try again.'}
           </p>
         </div>
       )}
 
       <ApprovalsList
+        key={JSON.stringify([selectedKind, page, search, department])}
+        queue={{ kind: selectedKind, page, totalRows, counts, search, department, departments, pageSize: PAGE_SIZE }}
         requests={requests}
         wfhRequests={wfhRequests}
         regularisationRequests={regularisationRequests}

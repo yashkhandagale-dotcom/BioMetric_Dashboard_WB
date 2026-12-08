@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { Search, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatOrdinalDate, formatOrdinalDateRange } from '@/lib/dateFormat';
 import ApprovalCard, { PendingApprovalRequest } from './ApprovalCard';
@@ -19,7 +20,16 @@ type CombinedItem =
   | { kind: 'regularisation'; id: string; data: PendingRegularisationRequest }
   | { kind: 'missed_punch'; id: string; data: PendingMissedPunchRequest };
 
-const PAGE_SIZE = 9;
+type Queue = {
+  kind: RequestKind;
+  page: number;
+  pageSize: number;
+  totalRows: number;
+  counts: Record<Exclude<RequestKind, 'all'>, number>;
+  search: string;
+  department: string;
+  departments: string[];
+};
 
 function LeaveRequestReview({ request, ...permissions }: {
   request: ApprovalRequestSummary;
@@ -126,13 +136,8 @@ function Pagination({ page, totalPages, onChange }: { page: number; totalPages: 
   );
 }
 
-// Extracted so HR's org-wide queue (potentially long) can be searched /
-// filtered by department client-side without a round trip — a manager's
-// queue is already short (direct department only) so the filter bar just
-// won't show anything worth filtering, but stays available for
-// consistency.
-//
 export default function ApprovalsList({
+  queue,
   requests,
   wfhRequests = [],
   regularisationRequests = [],
@@ -142,6 +147,7 @@ export default function ApprovalsList({
   canApproveAsHrSuperAdmin,
   canRemind,
 }: {
+  queue: Queue;
   requests: ApprovalRequestSummary[];
   wfhRequests?: PendingWfhRequest[];
   regularisationRequests?: PendingRegularisationRequest[];
@@ -151,134 +157,49 @@ export default function ApprovalsList({
   canApproveAsHrSuperAdmin: boolean;
   canRemind: boolean;
 }) {
-  const [search, setSearch] = useState('');
-  const [department, setDepartment] = useState('');
-  const [kind, setKind] = useState<RequestKind>('all');
-  const [page, setPage] = useState(1);
+
+  const router = useRouter();
+  const [isLoadingPage, startPageTransition] = useTransition();
+  const [search, setSearch] = useState(queue.search);
+  const [department, setDepartment] = useState(queue.department);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const { kind, page, pageSize, totalRows, counts, departments } = queue;
+  const allCount = counts.leave + counts.wfh + counts.regularisation + counts.missed_punch;
+  const tabs: { key: RequestKind; label: string; count: number }[] = [
+    { key: 'all', label: 'All', count: allCount },
+    { key: 'leave', label: 'Leave', count: counts.leave },
+    { key: 'wfh', label: 'Work From Home', count: counts.wfh },
+    { key: 'regularisation', label: 'Regularisation', count: counts.regularisation },
+    { key: 'missed_punch', label: 'Missed Punch (Info)', count: counts.missed_punch },
+  ];
+  const pageItems: CombinedItem[] = [
+    ...requests.map((data) => ({ kind: 'leave' as const, id: data.id, data })),
+    ...wfhRequests.map((data) => ({ kind: 'wfh' as const, id: data.id, data })),
+    ...regularisationRequests.map((data) => ({ kind: 'regularisation' as const, id: data.id, data })),
+    ...missedPunchRequests.map((data) => ({ kind: 'missed_punch' as const, id: data.id, data })),
+  ];
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const rangeStart = (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(page * pageSize, totalRows);
 
-  const departments = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...requests.map((r) => r.department),
-          ...wfhRequests.map((r) => r.department),
-          ...missedPunchRequests.map((r) => r.department),
-        ])
-      ).sort(),
-    [requests, wfhRequests, missedPunchRequests]
-  );
-
-  const filtered = requests.filter((r) => {
-    if (department && r.department !== department) return false;
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return r.employeeName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q);
-  });
-
-  const filteredWfh = wfhRequests.filter((r) => {
-    if (department && r.department !== department) return false;
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return r.employeeName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q);
-  });
-
-  const filteredRegularisations = regularisationRequests.filter((r) => {
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return r.employeeName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q);
-  });
-
-  const filteredMissedPunches = missedPunchRequests.filter((r) => {
-    if (department && r.department !== department) return false;
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return r.employeeName.toLowerCase().includes(q) || r.employeeCode.toLowerCase().includes(q);
-  });
-
-  const totalCount =
-    requests.length + wfhRequests.length + regularisationRequests.length + missedPunchRequests.length;
-  const nothingAtAll = totalCount === 0;
-
-  const TABS: { key: RequestKind; label: string; count: number }[] = (
-    [
-      { key: 'all', label: 'All', count: totalCount },
-      { key: 'leave', label: 'Leave', count: requests.length },
-      { key: 'wfh', label: 'Work From Home', count: wfhRequests.length },
-      { key: 'regularisation', label: 'Regularisation', count: regularisationRequests.length },
-      { key: 'missed_punch', label: 'Missed Punch (Info)', count: missedPunchRequests.length },
-    ] as { key: RequestKind; label: string; count: number }[]
-  ).filter(
-    (t) =>
-      t.key === 'all' ||
-      t.count > 0 ||
-      (t.key === 'leave' &&
-        requests.length === 0 &&
-        wfhRequests.length === 0 &&
-        regularisationRequests.length === 0 &&
-        missedPunchRequests.length === 0)
-  );
-
-  const showLeave = kind === 'all' || kind === 'leave';
-  const showWfh = kind === 'all' || kind === 'wfh';
-  const showReg = kind === 'all' || kind === 'regularisation';
-  const showMissedPunch = kind === 'all' || kind === 'missed_punch';
-
-  const visibleLeave = showLeave ? filtered : [];
-  const visibleWfh = showWfh ? filteredWfh : [];
-  const visibleReg = showReg ? filteredRegularisations : [];
-  const visibleMissedPunch = showMissedPunch ? filteredMissedPunches : [];
-  const nothingToShow =
-    visibleLeave.length === 0 &&
-    visibleWfh.length === 0 &&
-    visibleReg.length === 0 &&
-    visibleMissedPunch.length === 0;
-
-  // Single combined, ordered list (leave, then WFH, then regularisation, then missed punch)
-  // so the queue and pagination below only have to deal with one array,
-  // regardless of which tab is active.
-  const combined: CombinedItem[] = useMemo(
-    () => [
-      ...visibleLeave.map((data) => ({ kind: 'leave' as const, id: data.id, data })),
-      ...visibleWfh.map((data) => ({ kind: 'wfh' as const, id: data.id, data })),
-      ...visibleReg.map((data) => ({ kind: 'regularisation' as const, id: data.id, data })),
-      ...visibleMissedPunch.map((data) => ({ kind: 'missed_punch' as const, id: data.id, data })),
-    ],
-    [visibleLeave, visibleWfh, visibleReg, visibleMissedPunch]
-  );
-
-  const totalPages = Math.max(1, Math.ceil(combined.length / PAGE_SIZE));
-
-  // Any change to tab/search/department reshuffles what "page 1" even
-  // means, so jump back to it rather than leaving the user stranded on
-  // a now-irrelevant page number.
-  useEffect(() => {
-    setPage(1);
-  }, [kind, search, department]);
-
-  // Keep page in range if the list shrinks (e.g. approving the last
-  // item on the last page).
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
-
-  const pageItems = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return combined.slice(start, start + PAGE_SIZE);
-  }, [combined, page]);
-
-  const rangeStart = combined.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const rangeEnd = Math.min(page * PAGE_SIZE, combined.length);
+  function navigate(nextKind: RequestKind, nextPage: number, nextSearch = queue.search, nextDepartment = queue.department) {
+    const params = new URLSearchParams();
+    if (nextKind !== 'all') params.set('kind', nextKind);
+    if (nextPage > 1) params.set('page', String(nextPage));
+    if (nextSearch.trim()) params.set('search', nextSearch.trim());
+    if (nextDepartment) params.set('department', nextDepartment);
+    const query = params.toString();
+    startPageTransition(() => router.push(query ? '/leave/approvals?' + query : '/leave/approvals', { scroll: false }));
+  }
 
   return (
-    <div className="space-y-4">
-      {!nothingAtAll && (
+    <div className="space-y-4" aria-busy={isLoadingPage}>
         <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] pb-0.5">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.key}
               type="button"
-              onClick={() => setKind(t.key)}
+              onClick={() => navigate(t.key, 1)}
               className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
                 kind === t.key
                   ? 'border-[var(--accent)] text-[var(--text-primary)]'
@@ -296,10 +217,10 @@ export default function ApprovalsList({
             </button>
           ))}
         </div>
-      )}
+      {isLoadingPage && <p role="status" className="text-xs text-[var(--text-muted)]">Loading requests…</p>}
 
-      {isHr && !nothingAtAll && (
-        <div className="flex flex-wrap items-center gap-2">
+      {isHr && (
+        <form onSubmit={(event) => { event.preventDefault(); navigate(kind, 1, search, department); }} className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[10rem]">
             <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
@@ -320,22 +241,23 @@ export default function ApprovalsList({
               <option key={d} value={d}>{d}</option>
             ))}
           </select>
-        </div>
+          <button type="submit" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold text-[var(--accent)]">Apply filters</button>
+        </form>
       )}
 
-      {nothingToShow ? (
+      {pageItems.length === 0 ? (
         <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-xl p-8 text-center space-y-1">
           <p className="text-[var(--text-primary)] text-sm font-medium">
-            {nothingAtAll ? 'All caught up' : 'No requests match your filters'}
+            {!queue.search && !queue.department && totalRows === 0 ? 'All caught up' : 'No requests match your filters'}
           </p>
           <p className="text-[var(--text-muted)] text-xs">
-            {nothingAtAll ? 'No pending requests right now.' : 'Try a different search term or department.'}
+            {!queue.search && !queue.department && totalRows === 0 ? 'No pending requests right now.' : 'Try a different search term or department.'}
           </p>
         </div>
       ) : (
         <>
           <p className="text-xs text-[var(--text-muted)]">
-            Showing {rangeStart}–{rangeEnd} of {combined.length} request{combined.length === 1 ? '' : 's'}
+            Showing {rangeStart}–{rangeEnd} of {totalRows} request{totalRows === 1 ? '' : 's'}
           </p>
 
           <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm">
@@ -404,7 +326,7 @@ export default function ApprovalsList({
             </ul>
           </div>
 
-          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+          <Pagination page={page} totalPages={totalPages} onChange={(nextPage) => navigate(kind, nextPage)} />
         </>
       )}
     </div>

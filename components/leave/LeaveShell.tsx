@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, use, useEffect, useRef, useState } from 'react';
+import { Suspense, use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link, { useLinkStatus } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -51,7 +51,7 @@ type NavGroup = { label: string; items: NavItem[] };
 // of the feature you're actually looking at.
 function navGroups(role: LeaveRole): NavGroup[] {
   const isApprover = role === 'manager' || role === 'lead';
-  const isHr = role === 'hr' || role === 'hr_super_admin';
+  const isHr = role === 'hr_super_admin';
   const showPersonal = role !== 'hr_super_admin';
 
   const groups: NavGroup[] = [];
@@ -106,6 +106,8 @@ function navGroups(role: LeaveRole): NavGroup[] {
 function isActive(pathname: string, item: NavItem) {
   return item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
+
+const pageScrollPositions = new Map<string, number>();
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/);
@@ -188,6 +190,32 @@ export default function LeaveShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const contentRef = useRef<HTMLElement>(null);
+  const scrollKey = JSON.stringify([employeeName, role, pathname]);
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content || !window.matchMedia('(min-width: 768px)').matches) return;
+    const target = pageScrollPositions.get(scrollKey) ?? 0;
+    content.scrollTop = target;
+    if (content.scrollTop >= target) return;
+
+    const body = content.firstElementChild;
+    if (!body) return;
+    const observer = new ResizeObserver(() => {
+      content.scrollTop = target;
+      if (content.scrollTop >= target) observer.disconnect();
+    });
+    observer.observe(body);
+    const stop = () => observer.disconnect();
+    content.addEventListener('wheel', stop, { once: true, passive: true });
+    content.addEventListener('pointerdown', stop, { once: true });
+    return () => {
+      observer.disconnect();
+      content.removeEventListener('wheel', stop);
+      content.removeEventListener('pointerdown', stop);
+    };
+  }, [scrollKey]);
   const router = useRouter();
   const groups = navGroups(role);
   const flatItems = groups.flatMap((g) => g.items);
@@ -580,7 +608,9 @@ export default function LeaveShell({
       </div>
 
       {/* ────────── Page content ────────────────────────────────────── */}
-      <main className="scroll-thin flex-1 min-w-0 md:h-screen md:min-h-0 md:overflow-y-auto">
+      <main ref={contentRef} onScroll={(event) => {
+        pageScrollPositions.set(scrollKey, event.currentTarget.scrollTop);
+      }} className="scroll-thin flex-1 min-w-0 md:h-screen md:min-h-0 md:overflow-y-auto">
         <div className="mx-auto max-w-[1400px] px-4 sm:px-6 lg:px-10 py-6 sm:py-8">{children}</div>
       </main>
 

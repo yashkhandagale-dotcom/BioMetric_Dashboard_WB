@@ -19,7 +19,7 @@ export default async function LeaveApprovalsLayout({
   children: React.ReactNode;
 }) {
   const { employee, pendingApprovalsCountPromise } = await requireLeaveAccess({
-    allowedRoles: ['manager', 'lead', 'hr', 'hr_super_admin'],
+    allowedRoles: ['manager', 'lead', 'hr_super_admin'],
   });
 
   return (

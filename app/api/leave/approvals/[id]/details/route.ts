@@ -8,7 +8,7 @@ import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const [employee, session, { id }] = await Promise.all([getCurrentEmployee(), createLeaveClient(), params]);
   if (!employee) return NextResponse.json({ error: 'Sign in to review this request.' }, { status: 401 });
-  const isHr = employee.role === 'hr' || employee.role === 'hr_super_admin';
+  const isHr = employee.role === 'hr_super_admin';
   if (!isHr && employee.role !== 'manager' && employee.role !== 'lead') {
     return NextResponse.json({ error: 'You do not have access to approvals.' }, { status: 403 });
   }
