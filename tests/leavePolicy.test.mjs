@@ -5,6 +5,7 @@ import {
   getProbationLwpReason,
   getNoticePeriodLwpReason,
   getAutoLwpConversionReason,
+  getPaidLeaveLockReason,
 } from '../lib/leavePolicy.ts';
 
 test('addMonths correctly adds calendar months in UTC', () => {
@@ -65,5 +66,12 @@ test('getAutoLwpConversionReason enforces probation precedence', () => {
   const reason = getAutoLwpConversionReason(employee, '2026-10-15', 4);
   assert.notEqual(reason, null);
   assert.match(reason, /probation/i);
+});
+
+test('paid leave stays locked until acknowledgement and unlocks on the probation end date', () => {
+  assert.match(getPaidLeaveLockReason({ role: 'employee', date_of_joining: null }, '2026-12-08', 4), /acknowledges/i);
+  const employee = { role: 'employee', date_of_joining: '2026-09-07' };
+  assert.match(getPaidLeaveLockReason(employee, '2027-01-06', 4), /probation/i);
+  assert.equal(getPaidLeaveLockReason(employee, '2027-01-07', 4), null);
 });
 

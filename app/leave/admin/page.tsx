@@ -19,6 +19,9 @@ import LeavePageHeader from '@/components/leave/LeavePageHeader';
 // Google account), re-add `<AddEmployeeButton />` to the actions list
 // below — nothing else needs to change.
 import NewJoinersPanel from '@/components/leave/NewJoinersPanel';
+import AttendanceJoinersPanel from '@/components/leave/AttendanceJoinersPanel';
+import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
+import { addMonths } from '@/lib/leavePolicy';
 
 // This page used to show a plain balances-only table (Code/Name/Dept/
 // Office/SL/CL/PL/LWP + an Adjust button) and link out to a separate
@@ -49,17 +52,19 @@ export default async function LeaveAdminHome() {
     { data: employees, error: employeesError },
     { rows: balances, error: balancesError },
     { data: deptManagers, error: deptManagersError },
+    { config },
   ] = await Promise.all([
     supabase
       .from('employees')
       .select(
-        'id, employee_code, full_name, department, office, role, employment_status, notice_period_days, date_of_joining, reporting_lead_id, reporting_manager_id, auth_user_id, email, auth_provider, last_login_at, is_deleted'
+        'id, employee_code, full_name, department, office, role, employment_status, notice_period_days, date_of_joining, probation_months, reporting_lead_id, reporting_manager_id, auth_user_id, email, auth_provider, last_login_at, is_deleted'
       )
       .eq('is_deleted', false)
       .neq('employment_status', 'exited')
       .order('full_name'),
     getEmployeeBalancesByFY(supabase, fyStartYear),
     supabase.from('department_managers').select('department, manager_id'),
+    getLeavePolicyConfig(supabase),
   ]);
 
   const balancesById = new Map(balances.map((b) => [b.employeeId, b]));
@@ -92,6 +97,8 @@ export default async function LeaveAdminHome() {
     const effectiveManager = effectiveManagerId ? employeesById.get(effectiveManagerId) : undefined;
     const lead = e.reporting_lead_id ? employeesById.get(e.reporting_lead_id) : undefined;
     const reportingManager = e.reporting_manager_id ? employeesById.get(e.reporting_manager_id) : undefined;
+    const unlock = e.date_of_joining ? addMonths(e.date_of_joining, e.probation_months ?? config.probationUnlockMonths) : null;
+    const awaitingAcknowledgement = e.role === 'employee' && !e.date_of_joining;
 
     return {
       id: e.id,
@@ -103,6 +110,8 @@ export default async function LeaveAdminHome() {
       employmentStatus: e.employment_status,
       noticePeriodDays: e.notice_period_days,
       dateOfJoining: e.date_of_joining,
+      paidLeaveLockedUntil: unlock && unlock > new Date() ? unlock.toISOString().slice(0, 10) : null,
+      awaitingAcknowledgement,
       hasLogin: !!e.auth_user_id,
       email: e.email,
       authProvider: e.auth_provider ?? 'password',
@@ -142,6 +151,16 @@ export default async function LeaveAdminHome() {
         }
       />
 
+      {employee?.role === 'hr_super_admin' && (
+        <AttendanceJoinersPanel
+          defaultProbation={config.probationUnlockMonths}
+          employees={merged.filter((row) => row.awaitingAcknowledgement)}
+          teams={(deptManagers ?? []).flatMap((team) => {
+            const manager = employeesById.get(team.manager_id);
+            return manager ? [{ department: team.department, manager: manager.full_name }] : [];
+          }).sort((a, b) => a.department.localeCompare(b.department))}
+        />
+      )}
       <NewJoinersPanel />
 
       {(employeesError || balancesError || deptManagersError) && (

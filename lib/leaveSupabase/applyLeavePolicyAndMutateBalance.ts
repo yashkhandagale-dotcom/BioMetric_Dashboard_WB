@@ -244,7 +244,7 @@ export async function previewLeavePolicy(
 
   const { data: employee, error: empError } = await service
     .from('employees')
-    .select('id, office, date_of_joining, employment_status, date_of_exit, notice_period_days, probation_months')
+    .select('id, office, role, date_of_joining, employment_status, date_of_exit, notice_period_days, probation_months')
     .eq('id', employeeId)
     .single();
   if (empError || !employee) {
@@ -381,7 +381,7 @@ async function createAndMaybeApprove(
 
   const { data: employee, error: empError } = await service
     .from('employees')
-    .select('id, employee_code, office, full_name, date_of_joining, employment_status, date_of_exit, notice_period_days, probation_months')
+    .select('id, employee_code, office, full_name, role, date_of_joining, employment_status, date_of_exit, notice_period_days, probation_months')
     .eq('id', employeeId)
     .single();
   if (empError || !employee) {

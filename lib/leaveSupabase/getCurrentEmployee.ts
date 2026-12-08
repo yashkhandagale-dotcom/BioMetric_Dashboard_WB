@@ -13,6 +13,8 @@ export interface CurrentEmployee {
   office: string;
   reporting_lead_id: string | null;
   reporting_manager_id: string | null;
+  date_of_joining?: string | null;
+  probation_months?: number | null;
   must_change_password: boolean;
   // Sprint — Google OAuth (see app/api/auth/callback/route.ts /
   // 0016_google_oauth_and_directory.sql). null until the person has been
@@ -68,7 +70,7 @@ export const getCurrentEmployee = cache(async function getCurrentEmployee(): Pro
   const { data: employee, error } = await supabase
     .from('employees')
     .select(
-      'id, full_name, employee_code, email, role, department, office, reporting_lead_id, reporting_manager_id, must_change_password, profile_confirmed_at, avatar_url, auth_provider'
+      'id, full_name, employee_code, email, role, department, office, reporting_lead_id, reporting_manager_id, date_of_joining, probation_months, must_change_password, profile_confirmed_at, avatar_url, auth_provider'
     )
     .eq('auth_user_id', userId)
     .maybeSingle();

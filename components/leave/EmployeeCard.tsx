@@ -15,6 +15,8 @@ export type EmployeeWithBalances = {
   employmentStatus: string;
   noticePeriodDays?: number | null;
   dateOfJoining: string;
+  paidLeaveLockedUntil?: string | null;
+  awaitingAcknowledgement?: boolean;
   hasLogin?: boolean;
   email?: string | null;
   authProvider?: 'password' | 'google';
@@ -119,6 +121,13 @@ export default function EmployeeCard({
       </div>
 
       {/* Leave balance tiles */}
+      {(employee.awaitingAcknowledgement || employee.paidLeaveLockedUntil) && (
+        <p className="rounded-lg bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+          {employee.awaitingAcknowledgement
+            ? 'Paid leave locked pending acknowledgement'
+            : `Paid leave unlocks ${formatOrdinalDate(employee.paidLeaveLockedUntil)}`}
+        </p>
+      )}
       <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
         <Balance label="SL" value={employee.SL} color="text-violet-600 dark:text-violet-300" bg="bg-violet-500/10 border-violet-500/20" />
         <Balance label="CL" value={employee.CL} color="text-cyan-600 dark:text-cyan-300" bg="bg-cyan-500/10 border-cyan-500/20" />

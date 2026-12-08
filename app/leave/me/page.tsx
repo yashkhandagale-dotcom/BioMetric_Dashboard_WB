@@ -1,4 +1,6 @@
 import { redirect } from 'next/navigation';
+import { addMonths } from '@/lib/leavePolicy';
+import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
 import { Info } from 'lucide-react';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
@@ -49,7 +51,7 @@ export default async function LeaveMeHome() {
 
   const supabase = await createLeaveClient();
 
-  const [{ rows: balances }, { data: historyRaw }] = await Promise.all([
+  const [{ rows: balances }, { data: historyRaw }, { config }] = await Promise.all([
     getEmployeeBalanceBreakdown(supabase, employee.id),
     selectAllRows<HistoryRow>((from, to) =>
       supabase
@@ -68,7 +70,14 @@ export default async function LeaveMeHome() {
         .range(from, to)
         .returns<HistoryRow[]>()
     ),
+    getLeavePolicyConfig(supabase),
   ]);
+  const unlock = employee.date_of_joining
+    ? addMonths(employee.date_of_joining, employee.probation_months ?? config.probationUnlockMonths)
+    : null;
+  const paidLeaveLock = employee.role === 'employee' && !employee.date_of_joining
+    ? 'Paid leave is locked until HR confirms your joining details.'
+    : unlock && unlock > new Date() ? 'Paid leave unlocks on ' + unlock.toISOString().slice(0, 10) + '.' : null;
 
   const history: LeaveHistoryRow[] = (historyRaw ?? [])
     .filter((r) => r.employees && r.leave_types)
@@ -155,7 +164,8 @@ export default async function LeaveMeHome() {
           <PersonalAttendanceReport />
         </div>
         <div>
-          <LeaveBalanceCards balances={balances} />
+          {paidLeaveLock && <p className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">{paidLeaveLock}</p>}
+          <LeaveBalanceCards balances={paidLeaveLock ? balances.filter((balance) => balance.code === 'LWP') : balances} />
         </div>
       </div>
 

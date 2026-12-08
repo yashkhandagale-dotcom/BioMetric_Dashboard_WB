@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { applyLeavePolicyAndMutateBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 import { getEffectiveApproverId, getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
+import { getPaidLeaveLockReason } from '@/lib/leavePolicy';
+import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -19,13 +21,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!actingEmployee) {
     return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
   }
-  if (!['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only a manager, lead, or HR can approve leave requests' }, { status: 403 });
   }
 
   const { data: request } = await sessionClient
     .from('leave_requests')
-    .select('id, employee_id, action_plan, employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id)')
+    .select('id, employee_id, start_date, action_plan, leave_types(code), employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id, role, date_of_joining, probation_months)')
     .eq('id', id)
     .maybeSingle();
   if (!request) {
@@ -43,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   });
 
   const isEffectiveApprover = !!approverId && approverId === actingEmployee.id;
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   let isManaged = false;
   if (!isEffectiveApprover && !isHr) {
     const { employeeIds: managedIds } = await getManagedEmployeeIds(sessionClient, actingEmployee.id);
@@ -80,6 +82,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         overrideTotalDays !== undefined || overrideIsHalfDay !== undefined || overrideHalfDaySession) {
       return NextResponse.json({ error: 'Approve as LWP without changing the request dates or selecting a paid balance.' }, { status: 400 });
     }
+  }
+
+  const requestedType = Array.isArray(request.leave_types) ? request.leave_types[0] : request.leave_types;
+  const approvalType = overrideLeaveTypeCode ?? requestedType?.code;
+  if (!convertToLwpReason && approvalType !== 'LWP' && requestEmployee) {
+    const { config } = await getLeavePolicyConfig(sessionClient);
+    const lock = getPaidLeaveLockReason(requestEmployee, overrideStartDate ?? request.start_date,
+      requestEmployee.probation_months ?? config.probationUnlockMonths);
+    if (lock) return NextResponse.json({ error: `${lock}. Use Leave Without Pay for this date.` }, { status: 400 });
   }
 
   // Discretionary manager override: allow updating leave type, dates, or total days prior to debit

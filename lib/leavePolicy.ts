@@ -71,10 +71,24 @@ export function getNoticePeriodLwpReason(
 }
 
 export interface EmployeeForConversionCheck {
-  date_of_joining: string;
+  date_of_joining: string | null;
+  role?: string;
   employment_status: string;
   date_of_exit: string | null;
   notice_period_days: number | null;
+}
+
+export function getPaidLeaveLockReason(
+  employee: Pick<EmployeeForConversionCheck, 'date_of_joining' | 'role'>,
+  requestStartDate: string,
+  unlockMonths: number,
+): string | null {
+  if (!employee.date_of_joining && employee.role === 'employee') {
+    return 'Paid leave is locked until HR acknowledges the employee’s joining details';
+  }
+  return employee.date_of_joining
+    ? getProbationLwpReason(employee.date_of_joining, requestStartDate, unlockMonths)
+    : null;
 }
 
 // Ordering per 2b: probation is checked first; notice-period only
@@ -90,7 +104,7 @@ export function getAutoLwpConversionReason(
   // get the original default.
   unlockMonths: number = 4
 ): string | null {
-  const probationReason = getProbationLwpReason(employee.date_of_joining, requestStartDate, unlockMonths);
+  const probationReason = getPaidLeaveLockReason(employee, requestStartDate, unlockMonths);
   if (probationReason) return probationReason;
   return getNoticePeriodLwpReason(
     employee.employment_status,
