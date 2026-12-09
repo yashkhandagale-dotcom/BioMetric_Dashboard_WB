@@ -115,6 +115,7 @@ function ResponseForm({ exception, usedMissedPunches, onSubmitted }: { exception
             <button
               key={opt.value}
               type="button"
+              aria-pressed={active}
               onClick={() => setChoice(opt.value)}
               className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-all ${
                 active
@@ -147,6 +148,7 @@ function ResponseForm({ exception, usedMissedPunches, onSubmitted }: { exception
               <button
                 key={o.code}
                 type="button"
+                aria-pressed={leaveTypeCode === o.code}
                 onClick={() => setLeaveTypeCode(o.code)}
                 className={`text-xs font-medium rounded-full px-3 py-1 border transition-colors ${
                   leaveTypeCode === o.code
@@ -163,6 +165,7 @@ function ResponseForm({ exception, usedMissedPunches, onSubmitted }: { exception
 
       <div>
         <textarea
+          aria-label="Reason for this request"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder={
@@ -188,7 +191,7 @@ function ResponseForm({ exception, usedMissedPunches, onSubmitted }: { exception
         <p className="text-[11px] text-[var(--text-muted)] leading-snug">
           {choice === 'missed_punch'
             ? 'The first 3 missed punches per calendar month resolve immediately. Further requests go to your manager.'
-            : 'Sent to manager & HR for approval. Stays visible in your Pending Requests list below.'}
+            : 'Track the decision in Submitted.'}
         </p>
         <button
           type="button"
@@ -222,11 +225,11 @@ function ExceptionCard({
 
   return (
     <div
-      className={`bg-[var(--bg-elevated)]/40 border rounded-2xl px-4 py-3.5 transition-all ${
+      className={`bg-[var(--bg-surface)] border rounded-xl px-4 py-3.5 transition-all ${
         open ? 'border-[var(--accent)]/50 ring-1 ring-[var(--accent)]/20 shadow-sm' : 'border-[var(--border)] hover:border-[var(--border-strong)]'
       }`}
     >
-      <button type="button" onClick={onToggle} className="w-full flex items-center justify-between gap-3 text-left">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="w-full flex items-center justify-between gap-3 text-left">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-11 w-14 shrink-0 flex-col items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/20 px-1">
             <span className="text-[9px] font-bold uppercase leading-none text-amber-600 dark:text-amber-400">
@@ -237,8 +240,8 @@ function ExceptionCard({
             </span>
           </div>
           <div className="min-w-0">
-            <p className="text-[var(--text-primary)] font-bold text-sm truncate">{dateFormatted}</p>
-            <p className="text-[var(--text-muted)] text-xs mt-0.5 truncate font-medium">
+            <p className="text-[var(--text-primary)] font-bold text-sm">{dateFormatted}</p>
+            <p className="text-[var(--text-muted)] text-xs mt-0.5 leading-relaxed font-medium">
               {row.kind === 'absent' ? 'Full-day absence · no punches' : row.reason || 'Partial punches recorded'}
             </p>
           </div>
@@ -247,7 +250,7 @@ function ExceptionCard({
           className={`flex items-center gap-1 text-xs font-semibold shrink-0 rounded-xl px-3 py-1.5 border transition-all ${
             open
               ? 'border-[var(--border)] text-[var(--text-muted)] bg-[var(--bg-surface)]'
-              : 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-xs'
+              : 'bg-[var(--accent)]/10 text-[var(--accent)] border-transparent'
           }`}
         >
           {open ? 'Close' : 'Review'}
@@ -298,9 +301,9 @@ function SubmittedRequestCard({ req }: { req: SubmittedAttendanceRequest }) {
   const StatusIcon = statusBadge.icon;
 
   return (
-    <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-2xl p-4 space-y-2 shadow-xs">
+    <div className="border-b border-[var(--border)] px-2 pb-4 pt-1 space-y-2 sm:px-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-bold text-[var(--text-primary)]">{dateFormatted}</span>
           <span className="text-[11px] font-semibold text-[var(--accent)] bg-[var(--accent)]/10 px-2.5 py-0.5 rounded-full border border-[var(--accent)]/20">
             {choiceLabel}
@@ -471,7 +474,6 @@ export default function MyAttendanceExceptions() {
     setPage(1);
   }
 
-  const pendingCount = submittedRequests.filter((r) => r.status === 'pending').length;
 
   function removeDates(dates: string[]) {
     const removed = new Set(dates);
@@ -532,55 +534,23 @@ export default function MyAttendanceExceptions() {
       {submissionNotice && (
         <p role="status" className="text-sm text-[var(--text-primary)]">{submissionNotice}</p>
       )}
-      {/* Tab Switcher */}
-      <div className="flex items-center gap-2 border-b border-[var(--border)] pb-2">
-        <button
-          type="button"
-          onClick={() => switchTab('needs_action')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'needs_action'
-              ? 'bg-[var(--accent)] text-white shadow-sm'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-          }`}
-        >
-          <span>Needs Action</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-              activeTab === 'needs_action'
-                ? 'bg-white/20 text-white'
-                : rows.length > 0
-                  ? 'bg-red-500/20 text-red-600 dark:text-red-400'
-                  : 'bg-[var(--border)] text-[var(--text-muted)]'
-            }`}
-          >
-            {rows.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => switchTab('submitted')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'submitted'
-              ? 'bg-[var(--accent)] text-white shadow-sm'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-          }`}
-        >
-          <span>Submitted</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-              activeTab === 'submitted'
-                ? 'bg-white/20 text-white'
-                : pendingCount > 0
-                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                  : 'bg-[var(--border)] text-[var(--text-muted)]'
-            }`}
-          >
-            {submittedRequests.length}
-          </span>
-        </button>
-      </div>
-      <div className="flex flex-wrap gap-3">
+      <section aria-label="Attendance requests" className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] shadow-sm">
+        <div className="flex border-b border-[var(--border)] px-2 sm:px-5">
+          {([
+            ['needs_action', 'Needs action', rows.length, CalendarCheck],
+            ['submitted', 'Submitted', submittedRequests.length, Inbox],
+          ] as const).map(([tab, label, count, Icon]) => (
+            <button key={tab} type="button" aria-pressed={activeTab === tab} onClick={() => switchTab(tab)}
+              className={`flex flex-1 items-center justify-center gap-2 border-b-2 px-2 py-4 text-sm font-semibold transition-colors sm:flex-none sm:px-5 ${
+                activeTab === tab ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]'
+              }`}>
+              <Icon aria-hidden="true" size={16} />
+              {label}
+              <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-xs tabular-nums">{count}</span>
+            </button>
+          ))}
+        </div>
+      <div className="flex flex-wrap items-end gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)]/50 px-4 py-3 sm:px-6">
         <label className="space-y-1 text-xs text-[var(--text-muted)]">
           <span className="block">Attendance month</span>
           <select value={month} onChange={event => { setMonth(event.target.value); setPage(1); setOpenId(null); }}
@@ -603,6 +573,7 @@ export default function MyAttendanceExceptions() {
         )}
       </div>
 
+      <div className="p-3 sm:p-5">
       {activeTab === 'needs_action' ? (
         queue.length === 0 ? (
           <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-2xl p-10 text-center space-y-2">
@@ -669,6 +640,8 @@ export default function MyAttendanceExceptions() {
           <Pagination page={page} totalPages={totalPages} onChange={(p) => setPage(p)} />
         </div>
       )}
+      </div>
+      </section>
     </div>
   );
 }
