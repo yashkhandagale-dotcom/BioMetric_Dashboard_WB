@@ -14,8 +14,9 @@ import {
   XCircle,
   Inbox,
 } from 'lucide-react';
-import { formatOrdinalDate, formatOrdinalDateWithWeekday } from '@/lib/dateFormat';
+import { formatOrdinalDate, formatOrdinalDateRange, formatOrdinalDateWithWeekday } from '@/lib/dateFormat';
 import type { SubmittedAttendanceRequest } from '@/app/api/leave/me/attendance-exceptions/route';
+import BulkRegularisationCard from './BulkRegularisationCard';
 
 type UnmarkedException = {
   id: string;
@@ -42,7 +43,12 @@ const CHOICES: { value: Choice; label: string; icon: typeof Clock }[] = [
 
 const PAGE_SIZE = 6;
 
-function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException; onSubmitted: (outcome: 'resolved' | 'review' | 'submitted') => void }) {
+function attendanceMonth(month: string) {
+  return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${month}-01T00:00:00Z`));
+}
+
+function ResponseForm({ exception, usedMissedPunches, onSubmitted }: { exception: UnmarkedException; usedMissedPunches: number; onSubmitted: (outcome: 'resolved' | 'review' | 'submitted') => void }) {
   // If there are no punches at all (absent day), "Missed punch" is not an applicable option — only allow Regularisation or Half Day.
   const hasPunches = Boolean(exception.firstPunch || exception.lastPunch);
   const availableChoices = useMemo(() => {
@@ -88,6 +94,8 @@ function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException
         return;
       }
       onSubmitted(choice === 'missed_punch' ? (body.regularisationId ? 'review' : 'resolved') : 'submitted');
+    } catch {
+      setError('Could not reach the server. Try again.');
     } finally {
       setSubmitting(false);
     }
@@ -120,6 +128,14 @@ function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException
           );
         })}
       </div>
+
+      {choice === 'missed_punch' && (
+        <p className="text-xs text-[var(--text-muted)]">
+          In {exception.firstPunch || '—'} · Out {exception.lastPunch || '—'}.
+          {' '}{Math.min(usedMissedPunches, 3)} of 3 self-resolutions used in {attendanceMonth(exception.date.slice(0, 7))}.
+          {' '}{usedMissedPunches < 3 ? 'This can self-resolve.' : 'This will go to your manager for review.'}
+        </p>
+      )}
 
       {choice === 'half_day' && (
         <div>
@@ -187,21 +203,18 @@ function ResponseForm({ exception, onSubmitted }: { exception: UnmarkedException
   );
 }
 
-const KIND_LABEL: Record<UnmarkedException['kind'], string> = {
-  absent: 'No punch recorded',
-  possible_half_day: 'Partial punches recorded',
-};
-
 function ExceptionCard({
   row,
   open,
   onToggle,
   onSubmitted,
+  usedMissedPunches,
 }: {
   row: UnmarkedException;
   open: boolean;
   onToggle: () => void;
   onSubmitted: (outcome: 'resolved' | 'review' | 'submitted') => void;
+  usedMissedPunches: number;
 }) {
   const dateFormatted = formatOrdinalDate(row.date);
   const d = new Date(`${row.date}T00:00:00Z`);
@@ -226,9 +239,7 @@ function ExceptionCard({
           <div className="min-w-0">
             <p className="text-[var(--text-primary)] font-bold text-sm truncate">{dateFormatted}</p>
             <p className="text-[var(--text-muted)] text-xs mt-0.5 truncate font-medium">
-              {row.kind === 'absent'
-                ? KIND_LABEL.absent
-                : `${KIND_LABEL.possible_half_day}${row.firstPunch ? ` · ${row.firstPunch}${row.lastPunch ? ` – ${row.lastPunch}` : ''}` : ''}`}
+              {row.kind === 'absent' ? 'Full-day absence · no punches' : row.reason || 'Partial punches recorded'}
             </p>
           </div>
         </div>
@@ -239,20 +250,20 @@ function ExceptionCard({
               : 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-xs'
           }`}
         >
-          {open ? 'Close' : 'Respond'}
+          {open ? 'Close' : 'Review'}
           <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
         </span>
       </button>
-      {open && <ResponseForm exception={row} onSubmitted={onSubmitted} />}
+      {open && <ResponseForm exception={row} usedMissedPunches={usedMissedPunches} onSubmitted={onSubmitted} />}
     </div>
   );
 }
 
 function SubmittedRequestCard({ req }: { req: SubmittedAttendanceRequest }) {
-  const dateFormatted = formatOrdinalDate(req.exceptionDate);
+  const dateFormatted = req.dates ? formatOrdinalDateRange(req.dates[0], req.dates.at(-1)!) : formatOrdinalDate(req.exceptionDate);
   const choiceLabel =
     req.employeeChoice === 'regularise'
-      ? 'Regularisation Request'
+      ? req.dates ? `Regularisation · ${req.dates.length} days` : 'Regularisation Request'
       : req.employeeChoice === 'half_day'
         ? 'Half-Day Leave Request'
         : 'Missed Punch Note';
@@ -307,9 +318,16 @@ function SubmittedRequestCard({ req }: { req: SubmittedAttendanceRequest }) {
           &ldquo;{req.employeeNote}&rdquo;
         </p>
       )}
+      {req.dates && (
+        <details className="text-xs text-[var(--text-muted)]">
+          <summary className="cursor-pointer font-medium">View requested dates</summary>
+          <p className="mt-1">{req.dates.map(formatOrdinalDate).join(', ')}</p>
+        </details>
+      )}
+      {req.decisionNote && <p className="text-xs text-[var(--text-muted)]">Manager’s reason: {req.decisionNote}</p>}
       <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-subtle)]">
         <span>Submitted: {formatOrdinalDate(req.submittedAt)}</span>
-        <span>{req.exceptionType === 'absent' ? 'Absent Exception' : 'Partial Punch Exception'}</span>
+        <span>{req.exceptionType === 'absent' ? 'Full-day absence' : 'Partial punch exception'}</span>
       </div>
     </div>
   );
@@ -384,7 +402,10 @@ function Pagination({
 export default function MyAttendanceExceptions() {
   const [activeTab, setActiveTab] = useState<'needs_action' | 'submitted'>('needs_action');
   const [rows, setRows] = useState<UnmarkedException[]>([]);
+  const [bulkGroups, setBulkGroups] = useState<string[][]>([]);
   const [submittedRequests, setSubmittedRequests] = useState<SubmittedAttendanceRequest[]>([]);
+  const [month, setMonth] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -405,6 +426,7 @@ export default function MyAttendanceExceptions() {
       const body = await res.json();
       if (request.signal.aborted) return;
       setRows(body.exceptions ?? []);
+      setBulkGroups(body.bulkGroups ?? []);
       setSubmittedRequests(body.submittedRequests ?? []);
       setLoaded(true);
     } catch {
@@ -419,22 +441,29 @@ export default function MyAttendanceExceptions() {
     return () => requestRef.current?.abort();
   }, [load]);
 
-  const currentListLength = activeTab === 'needs_action' ? rows.length : submittedRequests.length;
+  const months = [...new Set([
+    ...rows.map(row => row.date.slice(0, 7)),
+    ...submittedRequests.flatMap(row => (row.dates ?? [row.exceptionDate]).map(date => date.slice(0, 7))),
+  ])].sort().reverse();
+  const matchesMonth = (date: string) => !month || date.startsWith(month);
+  const groupedDates = new Set(bulkGroups.flat());
+  const queue = [
+    ...bulkGroups.filter(group => group.some(matchesMonth)).map(dates => ({ date: dates.at(-1)!, dates, row: undefined })),
+    ...rows.filter(row => matchesMonth(row.date) && !groupedDates.has(row.date))
+      .map(row => ({ date: row.date, dates: undefined, row })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const submitted = submittedRequests.filter(row =>
+    (row.dates ?? [row.exceptionDate]).some(matchesMonth)
+    && (statusFilter === 'all' || (statusFilter === 'resolved' ? ['approved', 'resolved'].includes(row.status) : row.status === statusFilter))
+  ).sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending') || b.submittedAt.localeCompare(a.submittedAt));
+  const currentListLength = activeTab === 'needs_action' ? queue.length : submitted.length;
   const totalPages = Math.max(1, Math.ceil(currentListLength / PAGE_SIZE));
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  const pageExceptions = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return rows.slice(start, start + PAGE_SIZE);
-  }, [rows, page]);
-
-  const pageSubmitted = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return submittedRequests.slice(start, start + PAGE_SIZE);
-  }, [submittedRequests, page]);
+  const pageStart = (page - 1) * PAGE_SIZE;
 
   function switchTab(tab: 'needs_action' | 'submitted') {
     setActiveTab(tab);
@@ -443,6 +472,39 @@ export default function MyAttendanceExceptions() {
   }
 
   const pendingCount = submittedRequests.filter((r) => r.status === 'pending').length;
+
+  function removeDates(dates: string[]) {
+    const removed = new Set(dates);
+    setRows(previous => previous.filter(item => !removed.has(item.date)));
+    setBulkGroups(previous => previous.flatMap(group => {
+      const remaining: string[][] = [[]];
+      for (const date of group) {
+        if (removed.has(date)) remaining.push([]);
+        else remaining.at(-1)!.push(date);
+      }
+      return remaining.filter(dates => dates.length >= 2);
+    }));
+  }
+
+  function renderException(row: UnmarkedException) {
+    return (
+      <ExceptionCard key={row.id} row={row} open={openId === row.id}
+        usedMissedPunches={submittedRequests.filter(req => req.employeeChoice === 'missed_punch' && req.exceptionDate.slice(0, 7) === row.date.slice(0, 7)).length}
+        onToggle={() => setOpenId(openId === row.id ? null : row.id)}
+        onSubmitted={outcome => {
+          setOpenId(null);
+          removeDates([row.date]);
+          if (outcome === 'resolved') setSubmissionNotice('Missed punch resolved.');
+          else {
+            setSubmissionNotice(outcome === 'review' ? 'Missed punch sent to your manager for regularisation.' : 'Attendance request submitted.');
+            setStatusFilter('all');
+            switchTab('submitted');
+          }
+          void load();
+        }}
+      />
+    );
+  }
 
   if (loading && !loaded) {
     return (
@@ -504,7 +566,7 @@ export default function MyAttendanceExceptions() {
               : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
           }`}
         >
-          <span>Submitted &amp; Pending Requests</span>
+          <span>Submitted</span>
           <span
             className={`px-1.5 py-0.5 rounded-full text-[10px] ${
               activeTab === 'submitted'
@@ -518,71 +580,89 @@ export default function MyAttendanceExceptions() {
           </span>
         </button>
       </div>
+      <div className="flex flex-wrap gap-3">
+        <label className="space-y-1 text-xs text-[var(--text-muted)]">
+          <span className="block">Attendance month</span>
+          <select value={month} onChange={event => { setMonth(event.target.value); setPage(1); setOpenId(null); }}
+            className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)]">
+            <option value="">All months</option>
+            {(month && !months.includes(month) ? [month, ...months] : months).map(value => <option key={value} value={value}>{attendanceMonth(value)}</option>)}
+          </select>
+        </label>
+        {activeTab === 'submitted' && (
+          <label className="space-y-1 text-xs text-[var(--text-muted)]">
+            <span className="block">Status</span>
+            <select value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setPage(1); }}
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)]">
+              <option value="all">All statuses</option>
+              <option value="pending">Pending review</option>
+              <option value="resolved">Resolved or approved</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </label>
+        )}
+      </div>
 
       {activeTab === 'needs_action' ? (
-        rows.length === 0 ? (
+        queue.length === 0 ? (
           <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-2xl p-10 text-center space-y-2">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="h-6 w-6" />
             </div>
-            <p className="text-[var(--text-primary)] text-sm font-bold">All clear!</p>
+            <p className="text-[var(--text-primary)] text-sm font-bold">{month ? 'No exceptions for this month' : 'All clear!'}</p>
             <p className="text-[var(--text-muted)] text-xs">
-              Every recent attendance day matches your schedule or has already been submitted for review.
+              {month ? 'Choose another month to see other unresolved dates.' : 'You have no attendance exceptions waiting for a response.'}
             </p>
           </div>
         ) : (
           <div className="space-y-3">
             <p className="text-xs text-[var(--text-muted)] px-1 font-medium">
-              Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, rows.length)} of {rows.length} day
-              {rows.length === 1 ? '' : 's'} requiring your input.
+              Showing {pageStart + 1}–{Math.min(page * PAGE_SIZE, queue.length)} of {queue.length} entries needing a response.
             </p>
 
-            {pageExceptions.map((row) => (
-              <ExceptionCard
-                key={row.id}
-                row={row}
-                open={openId === row.id}
-                onToggle={() => setOpenId(openId === row.id ? null : row.id)}
-                onSubmitted={(outcome) => {
-                  setOpenId(null);
-                  setRows(previous => previous.filter(item => item.id !== row.id));
-                  if (outcome === 'resolved') {
-                    setSubmissionNotice('Missed punch resolved.');
-                  } else if (outcome === 'review') {
-                    setSubmissionNotice('Monthly self-resolution limit reached. Your missed punch was sent to your manager for regularisation.');
-                    switchTab('submitted');
-                  } else {
-                    setSubmissionNotice('Attendance request submitted.');
-                    switchTab('submitted');
-                  }
+            {queue.slice(pageStart, pageStart + PAGE_SIZE).map(item => item.dates ? (
+              <div key={item.dates.join(',')} className="space-y-2">
+                <BulkRegularisationCard dates={item.dates} onSubmitted={(dates, id, note) => {
+                  removeDates(dates);
+                  setSubmittedRequests(previous => [{
+                    id, exceptionDate: dates[0], exceptionType: 'absent', employeeChoice: 'regularise',
+                    employeeNote: note, status: 'pending', submittedAt: new Date().toISOString(), dates,
+                  }, ...previous]);
+                  setSubmissionNotice(`Sent ${dates.length} days to your approver in one request.`);
+                  setStatusFilter('all');
+                  switchTab('submitted');
                   void load();
-                }}
-              />
-            ))}
+                }} />
+                <details className="px-2 text-xs text-[var(--text-muted)]">
+                  <summary className="cursor-pointer">Review days individually</summary>
+                  <div className="mt-2 space-y-2">{rows.filter(row => item.dates!.includes(row.date)).map(renderException)}</div>
+                </details>
+              </div>
+            ) : item.row && renderException(item.row))}
 
             <Pagination page={page} totalPages={totalPages} onChange={(p) => setPage(p)} />
           </div>
         )
-      ) : submittedRequests.length === 0 ? (
+      ) : submitted.length === 0 ? (
         <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-2xl p-10 text-center space-y-2">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
             <Inbox className="h-6 w-6" />
           </div>
           <p className="text-[var(--text-primary)] text-sm font-bold">
-            {loading ? 'Checking submitted requests…' : 'No submitted requests'}
+            {loading ? 'Checking submitted requests…' : 'No matching requests'}
           </p>
           <p className="text-[var(--text-muted)] text-xs">
-            Requests you submit for regularisations or half-days will stay tracked here until approved or regularised.
+            {month || statusFilter !== 'all' ? 'Change the month or status to see more requests.' : 'Your submitted attendance requests will appear here.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
           <p className="text-xs text-[var(--text-muted)] px-1 font-medium">
-            Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, submittedRequests.length)} of{' '}
-            {submittedRequests.length} request{submittedRequests.length === 1 ? '' : 's'}.
+            Showing {pageStart + 1}–{Math.min(page * PAGE_SIZE, submitted.length)} of{' '}
+            {submitted.length} request{submitted.length === 1 ? '' : 's'}.
           </p>
 
-          {pageSubmitted.map((req) => (
+          {submitted.slice(pageStart, pageStart + PAGE_SIZE).map((req) => (
             <SubmittedRequestCard key={req.id} req={req} />
           ))}
 

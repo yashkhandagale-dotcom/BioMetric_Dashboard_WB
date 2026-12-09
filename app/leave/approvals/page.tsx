@@ -9,6 +9,7 @@ import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { PendingWfhRequest } from '@/components/leave/WfhApprovalCard';
 import { PendingRegularisationRequest } from '@/components/leave/RegularisationApprovalCard';
 import { PendingMissedPunchRequest } from '@/components/leave/MissedPunchApprovalCard';
+import { hasBulkRegularisationSchema } from '@/lib/bulkRegularisation';
 
 // Always fetch fresh — pending requests must appear the moment they're
 // submitted, no cached version is acceptable here.
@@ -61,6 +62,7 @@ type QueueKind = (typeof KINDS)[number];
 type RegularisationQueueRow = {
   id: string;
   regularised_date: string;
+  bulk_dates: string[] | null;
   reason: string;
   created_at: string;
   employees: { full_name: string; employee_code: string } | null;
@@ -98,9 +100,10 @@ export default async function LeaveApprovalsHome({ searchParams }: {
   const search = isHr && typeof params.search === 'string' ? params.search.trim().slice(0, 80) : '';
   const department = isHr && typeof params.department === 'string' ? params.department : '';
   const term = search.replace(/[^\p{L}\p{N} '\-]/gu, '').trim();
-  const [managed, departmentRows] = await Promise.all([
+  const [managed, departmentRows, bulkAvailable] = await Promise.all([
     isManager ? getManagedEmployeeIds(supabase, employee.id) : null,
     isHr ? queryClient.from('employees').select('department').eq('is_deleted', false) : null,
+    hasBulkRegularisationSchema(queryClient).catch(() => false),
   ]);
   const departments = Array.from(new Set((departmentRows?.data ?? []).map((row) => row.department).filter(Boolean))).sort();
   const managedIds = managed?.employeeIds ?? [];
@@ -116,12 +119,13 @@ export default async function LeaveApprovalsHome({ searchParams }: {
         .select('id, start_date, end_date, is_half_day, half_day_session, reason, applied_on, employees!wfh_requests_employee_id_fkey!inner(full_name, employee_code, department)', options)
         .eq('status', 'pending').order('start_date').order('id'),
       regularisation: queryClient.from('leave_regularisations')
-        .select('id, regularised_date, reason, created_at, employees!leave_regularisations_employee_id_fkey!inner(full_name, employee_code, department)', options)
+        .select(`id, regularised_date, reason, created_at, employees!leave_regularisations_employee_id_fkey!inner(full_name, employee_code, department)${bulkAvailable ? ', bulk_dates' : ''}`, options)
         .eq('status', 'pending').order('regularised_date', { ascending: false }).order('id'),
       missed_punch: queryClient.from('attendance_exceptions')
         .select('id, employee_id, exception_date, exception_type, first_punch, last_punch, employee_note, updated_at, employees!attendance_exceptions_employee_id_fkey!inner(full_name, employee_code, department)', options)
         .eq('employee_choice', 'missed_punch').order('exception_date', { ascending: false }).order('id'),
     };
+    if (bulkAvailable) queries.regularisation.is('bulk_parent_id', null);
     for (const kind of KINDS) {
       const query = queries[kind];
       if (isLead) query.eq('employees.reporting_lead_id', employee!.id);
@@ -193,6 +197,7 @@ export default async function LeaveApprovalsHome({ searchParams }: {
       employeeName: r.employees!.full_name,
       employeeCode: r.employees!.employee_code,
       date: r.regularised_date,
+      dates: r.bulk_dates ?? undefined,
       reason: r.reason,
       createdAt: r.created_at,
     }));

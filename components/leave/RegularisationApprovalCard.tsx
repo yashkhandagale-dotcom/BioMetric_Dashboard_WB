@@ -11,6 +11,7 @@ export type PendingRegularisationRequest = {
   employeeName: string;
   employeeCode: string;
   date: string;
+  dates?: string[];
   reason: string;
   createdAt: string;
 };
@@ -43,6 +44,7 @@ export default function RegularisationApprovalCard({
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const bulkDecisionPath = `/api/leave/regularisations/bulk/${request.id}/decision`;
 
   async function post(path: string, body?: object) {
     setLoading(true);
@@ -74,6 +76,12 @@ export default function RegularisationApprovalCard({
 
   return (
     <div className="space-y-3.5">
+      {request.dates && (
+        <div className="text-xs">
+          <p className={FIELD_LABEL_CLASS}>Dates requested</p>
+          <p className="mt-1 text-[var(--text-primary)]">{request.dates.map(formatDate).join(', ')}</p>
+        </div>
+      )}
       <div className="text-xs">
           <p className={FIELD_LABEL_CLASS}>Requested On</p>
 
@@ -164,12 +172,13 @@ export default function RegularisationApprovalCard({
       {confirmingApprove && (
         <ConfirmDialog
           title="Approve this regularisation?"
-          message={`Mark ${formatDate(request.date)} as regularised for ${request.employeeName}?`}
+          message={request.dates ? `Regularise all ${request.dates.length} requested days for ${request.employeeName}?` : `Mark ${formatDate(request.date)} as regularised for ${request.employeeName}?`}
           confirmLabel="Yes, approve"
           cancelLabel="Cancel"
           onConfirm={() => {
             setConfirmingApprove(false);
-            post(`/api/leave/regularisations/${request.id}/approve`);
+            if (request.dates) void post(bulkDecisionPath, { decision: 'approve' });
+            else void post(`/api/leave/regularisations/${request.id}/approve`);
           }}
           onCancel={() => setConfirmingApprove(false)}
         />
@@ -179,14 +188,13 @@ export default function RegularisationApprovalCard({
       {confirmingReject && (
         <ConfirmDialog
           title="Reject this regularisation request?"
-          message={`Reject ${request.employeeName}'s regularisation request for ${formatDate(request.date)}? If this originated from an attendance exception, it will automatically convert to Leave Without Pay.`}
+          message={request.dates ? `Reject all ${request.dates.length} days in ${request.employeeName}'s request?` : `Reject ${request.employeeName}'s regularisation request for ${formatDate(request.date)}? If this originated from an attendance exception, it will automatically convert to Leave Without Pay.`}
           confirmLabel="Yes, reject"
           cancelLabel="Cancel"
           onConfirm={() => {
             setConfirmingReject(false);
-            post(`/api/leave/regularisations/${request.id}/reject`, {
-              comment,
-            });
+            if (request.dates) void post(bulkDecisionPath, { decision: 'reject', comment });
+            else void post(`/api/leave/regularisations/${request.id}/reject`, { comment });
           }}
           onCancel={() => setConfirmingReject(false)}
         />

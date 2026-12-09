@@ -182,7 +182,7 @@ export async function createEmployeeRegularisationRequest(
 
 export async function notifyEmployeeRegularisationRequest(
   supabase: SupabaseClient,
-  input: { employeeId: string; date: string; reason: string; requestId: string }
+  input: { employeeId: string; date: string; dates?: string[]; reason: string; requestId: string }
 ): Promise<void> {
   const { data: employee } = await supabase
     .from('employees')
@@ -198,8 +198,8 @@ export async function notifyEmployeeRegularisationRequest(
       await insertLeaveNotification(supabase, {
         recipient_employee_id: approverId,
         type: 'leave_reminder',
-        title: `${employee.full_name} requested a day be regularised`,
-        body: `${employee.full_name} asked to regularise ${input.date}: ${input.reason}`,
+        title: input.dates ? `${employee.full_name} requested ${input.dates.length} days be regularised` : `${employee.full_name} requested a day be regularised`,
+        body: `${employee.full_name} asked to regularise ${input.dates?.join(', ') ?? input.date}: ${input.reason}`,
         leave_request_id: input.requestId,
       });
     }

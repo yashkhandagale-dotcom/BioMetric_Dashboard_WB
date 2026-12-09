@@ -278,11 +278,13 @@ export default function ApprovalsList({
                 ? item.data.startDate === item.data.endDate
                   ? formatOrdinalDate(item.data.startDate)
                   : formatOrdinalDateRange(item.data.startDate, item.data.endDate)
-                : formatOrdinalDate(item.kind === 'regularisation' ? item.data.date : item.data.exceptionDate);
+                : item.kind === 'regularisation' && item.data.dates
+                  ? formatOrdinalDateRange(item.data.dates[0], item.data.dates.at(-1)!)
+                  : formatOrdinalDate(item.kind === 'regularisation' ? item.data.date : item.data.exceptionDate);
               const duration = item.kind === 'leave' || item.kind === 'wfh'
                 ? item.data.isHalfDay ? `Half day${item.data.halfDaySession ? ` · ${item.data.halfDaySession}` : ''}`
                   : item.kind === 'leave' ? `${item.data.totalDays} ${item.data.totalDays === 1 ? 'day' : 'days'}` : null
-                : null;
+                : item.kind === 'regularisation' && item.data.dates ? `${item.data.dates.length} days` : null;
               return (
                 <li key={key}>
                   <button

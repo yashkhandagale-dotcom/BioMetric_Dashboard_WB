@@ -11,6 +11,7 @@ import type { TrackerLeaveTypeCode } from './leaveTypeMap';
 import { getAttendanceExceptionsAllPending, selectAllRows, type AttendanceExceptionScope } from '../attendanceExceptions';
 import { loadScheduledCoverage, scheduledSessionForDate, workingHalfHasPunches } from '../scheduledWorkCoverage';
 import { getLeavePolicyConfig } from './leaveConfig';
+import { hasBulkRegularisationSchema } from '../bulkRegularisation';
 
 // =====================================================================
 // attendanceEscalation — MASTER_PLAN_CONSOLIDATED.md Part C.
@@ -111,6 +112,7 @@ export async function getMyUnmarkedAttendanceExceptions(
       readPending(),
     ]);
     if (pending.error) throw new Error(pending.error.message);
+    const reasonsByDate = new Map(range.halfDayCandidates.map(candidate => [candidate.date, candidate.reason]));
     const rows = [
       ...range.absentees.map((a) => ({
         employee_id: employee.id,
@@ -170,7 +172,7 @@ export async function getMyUnmarkedAttendanceExceptions(
         kind: row.exception_type,
         firstPunch: row.first_punch,
         lastPunch: row.last_punch,
-        reason: existing.resolution_note,
+        reason: existing.resolution_note ?? reasonsByDate.get(row.exception_date) ?? null,
       });
     }
     return { exceptions, error: null };
@@ -798,12 +800,17 @@ export async function ackEscalationToLwp(
   }
 
   // regularisation_pending
+  const bulkAvailable = await hasBulkRegularisationSchema(service);
   const { data: reg } = await service
     .from('leave_regularisations')
-    .select('id, employee_id, regularised_date, status')
+    .select(bulkAvailable ? 'id, employee_id, regularised_date, status, bulk_dates, bulk_parent_id' : 'id, employee_id, regularised_date, status')
     .eq('id', targetId)
-    .maybeSingle();
+    .maybeSingle()
+    .overrideTypes<{ id: string; employee_id: string; regularised_date: string; status: string; bulk_dates?: string[] | null; bulk_parent_id?: string | null }, { merge: false }>();
   if (!reg) return { ok: false, error: 'Regularisation request not found.' };
+  if (reg.bulk_dates || reg.bulk_parent_id) {
+    return { ok: false, error: 'This request needs a decision in Approvals.' };
+  }
   if (reg.status !== 'pending') return { ok: false, error: 'This request is no longer pending.' };
 
   const { requestId, error } = await createSystemAutoLwpRequest(service, {
