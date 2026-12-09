@@ -35,7 +35,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const isOwnRequest = request.employee_id === actingEmployee.id;
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   if (!isOwnRequest && !isHr) {
     return NextResponse.json({ error: 'You can only cancel your own leave requests' }, { status: 403 });
   }

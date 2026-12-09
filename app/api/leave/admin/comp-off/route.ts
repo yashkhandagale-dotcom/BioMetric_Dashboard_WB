@@ -6,7 +6,7 @@ import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
 export async function POST(req: NextRequest) {
   try {
     const requester = await getCurrentEmployee();
-    if (!requester || !['hr', 'hr_super_admin', 'manager'].includes(requester.role)) {
+    if (!requester || !['hr_super_admin', 'manager'].includes(requester.role)) {
       return NextResponse.json({ error: 'Not authorized to award comp-off' }, { status: 403 });
     }
 

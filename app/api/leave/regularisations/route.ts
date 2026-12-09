@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
     .select('id, role')
     .eq('auth_user_id', user.id)
     .maybeSingle();
-  if (!actingEmployee || !['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!actingEmployee || !['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only a manager, lead, or HR can regularise a day' }, { status: 403 });
   }
 
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
 
   // Scope check: a manager/lead can only regularise their own team's
   // days — HR can regularise anyone.
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   if (!isHr) {
     let allowedIds: string[] = [];
     if (actingEmployee.role === 'manager') {
@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
   if (!actingEmployee) return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
 
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   let employeeIds: string[] = [];
 
   if (isHr) {

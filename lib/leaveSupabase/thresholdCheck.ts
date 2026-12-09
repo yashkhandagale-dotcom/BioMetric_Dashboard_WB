@@ -120,7 +120,7 @@ async function notifyThresholdBreach(
   threshold: number,
   departments: string[]
 ) {
-  const { data: hrEmployees } = await supabase.from('employees').select('id').in('role', ['hr', 'hr_super_admin']);
+  const { data: hrEmployees } = await supabase.from('employees').select('id').in('role', ['hr_super_admin']);
 
   const recipientIds = new Set<string>((hrEmployees ?? []).map((h) => h.id));
 

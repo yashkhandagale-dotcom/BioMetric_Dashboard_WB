@@ -38,10 +38,7 @@ export default function CalendarDayDrawer({
   onClose,
   onResolved,
   onViewInHistory,
-  // HR Admin (hr_super_admin) is remind-only — recording leave on an
-  // employee's behalf is a plain-HR action. Defaults true so every
-  // existing caller keeps its current behavior unless it explicitly
-  // passes false.
+  // The Leave Tracker passes the signed-in user's permission here.
   canRecordLeave = true,
 }: {
   date: string;

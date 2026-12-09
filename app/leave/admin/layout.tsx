@@ -7,7 +7,7 @@ import LeaveShell from '@/components/leave/LeaveShell';
 //
 // Sprint A: the "any authenticated user IS the HR super admin" shortcut
 // this used to implement is gone. Now it's a real role check against the
-// employees table (via getCurrentEmployee): only `hr` / `hr_super_admin`
+// employees table (via getCurrentEmployee): only `hr_super_admin`
 // get through. Everyone else — including a valid employee/lead/manager
 // session — is bounced to their own home route, not to /leave/login,
 // since they *are* authenticated, just not authorized for this subtree.
@@ -30,7 +30,7 @@ export default async function LeaveAdminLayout({
   children: React.ReactNode;
 }) {
   const { employee, pendingApprovalsCountPromise } = await requireLeaveAccess({
-    allowedRoles: ['hr', 'hr_super_admin'],
+    allowedRoles: ['hr_super_admin'],
   });
 
   return (

@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
   if (scope === 'mine') {
     query = query.eq('employee_id', actingEmployee.id);
   } else {
-    const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+    const isHr = actingEmployee.role === 'hr_super_admin';
     if (isHr) {
       // no additional filter — org-wide, mirrors the leave approvals queue
     } else if (actingEmployee.role === 'manager') {

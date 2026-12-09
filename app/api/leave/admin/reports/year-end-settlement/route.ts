@@ -7,7 +7,7 @@ import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances
 export async function GET(req: NextRequest) {
   try {
     const requester = await getCurrentEmployee();
-    if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+    if (!requester || (requester.role !== 'hr_super_admin')) {
       return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
     }
 
@@ -97,7 +97,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const requester = await getCurrentEmployee();
-    if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+    if (!requester || (requester.role !== 'hr_super_admin')) {
       return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
     }
 

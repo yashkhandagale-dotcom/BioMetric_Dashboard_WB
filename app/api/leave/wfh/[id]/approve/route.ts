@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .eq('auth_user_id', user.id)
     .maybeSingle();
   if (!actingEmployee) return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
-  if (!['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only a manager, lead, or HR can approve WFH requests' }, { status: 403 });
   }
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   });
 
   const isEffectiveApprover = !!approverId && approverId === actingEmployee.id;
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   if (!isEffectiveApprover && !isHr) {
     return NextResponse.json({ error: 'You can only approve WFH requests from your own direct reports' }, { status: 403 });
   }

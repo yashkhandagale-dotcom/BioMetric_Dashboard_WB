@@ -9,7 +9,7 @@ import LoginsPageClient from './LoginsPageClient';
 export default async function BulkLoginsPage() {
   const employee = await getCurrentEmployee();
   if (!employee) redirect('/leave/login');
-  if (employee.role !== 'hr' && employee.role !== 'hr_super_admin') redirect('/leave/me');
+  if (employee.role !== 'hr_super_admin') redirect('/leave/me');
 
   return <LoginsPageClient />;
 }

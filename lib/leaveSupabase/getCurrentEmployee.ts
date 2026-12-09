@@ -77,7 +77,10 @@ export const getCurrentEmployee = cache(async function getCurrentEmployee(): Pro
 
   if (error || !employee) return null;
 
-  return employee as CurrentEmployee;
+  return {
+    ...employee,
+    role: employee.role === 'hr' ? 'employee' : employee.role,
+  } as CurrentEmployee;
 });
 
 // Where each role lands right after login / when they hit a route their
@@ -97,7 +100,6 @@ export const getCurrentEmployee = cache(async function getCurrentEmployee(): Pro
 // should behave like a mini-manager, not a lesser role.
 export function homeRouteForRole(role: EmployeeRole): string {
   switch (role) {
-    case 'hr':
     case 'hr_super_admin':
       return '/';
     case 'manager':

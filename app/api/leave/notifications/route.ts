@@ -44,7 +44,7 @@ export async function GET(_req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   const notifications = data ?? [];
-  const canReview = ['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role);
+  const canReview = ['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role);
   const requests = new Map<string, string>();
 
   if (canReview) {

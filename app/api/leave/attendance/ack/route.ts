@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
 
   const { data: actingEmployee } = await supabase.from('employees').select('id, role').eq('auth_user_id', user.id).maybeSingle();
-  if (!actingEmployee || !['hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!actingEmployee || !['hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only HR can acknowledge and convert to LWP' }, { status: 403 });
   }
 

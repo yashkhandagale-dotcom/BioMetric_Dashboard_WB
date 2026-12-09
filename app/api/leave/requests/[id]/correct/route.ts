@@ -26,7 +26,7 @@ export async function POST(
     return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
   }
 
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   if (!isHr) {
     return NextResponse.json({ error: 'Only HR / HR Admin can correct or reverse leave records.' }, { status: 403 });
   }

@@ -27,7 +27,7 @@ const ROLES = [
   { value: 'employee', label: 'Employee' },
   { value: 'lead', label: 'Lead' },
   { value: 'manager', label: 'Manager' },
-  { value: 'hr', label: 'HR' },
+  { value: 'hr', label: 'HR (employee access)' },
   { value: 'hr_super_admin', label: 'HR Super Admin' },
 ];
 

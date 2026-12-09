@@ -19,7 +19,7 @@ async function requireHr(sessionClient: Awaited<ReturnType<typeof createLeaveCli
     .select('id, role')
     .eq('auth_user_id', user.id)
     .maybeSingle();
-  if (!employee || (employee.role !== 'hr' && employee.role !== 'hr_super_admin')) {
+  if (!employee || (employee.role !== 'hr_super_admin')) {
     return { employee: null, error: NextResponse.json({ error: 'HR role required' }, { status: 403 }) };
   }
   return { employee, error: null };

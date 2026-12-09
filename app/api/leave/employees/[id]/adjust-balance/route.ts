@@ -23,7 +23,7 @@ export async function POST(
 
   // Verify HR / HR Super Admin role
   const requester = await getCurrentEmployee();
-  if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+  if (!requester || (requester.role !== 'hr_super_admin')) {
     return NextResponse.json({ error: 'Only HR administrators can adjust leave balances.' }, { status: 403 });
   }
 

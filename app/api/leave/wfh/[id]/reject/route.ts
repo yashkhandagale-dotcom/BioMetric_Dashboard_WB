@@ -18,8 +18,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (actingEmployee.role === 'hr_super_admin') {
     return NextResponse.json({ error: 'HR Admin is remind-only — cannot approve/reject directly' }, { status: 403 });
   }
-  if (!['manager', 'lead', 'hr'].includes(actingEmployee.role)) {
-    return NextResponse.json({ error: 'Only a manager, lead, or HR can reject WFH requests' }, { status: 403 });
+  if (!['manager', 'lead'].includes(actingEmployee.role)) {
+    return NextResponse.json({ error: 'Only a manager or lead can reject WFH requests' }, { status: 403 });
   }
 
   const body = await req.json();
@@ -38,8 +38,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     reporting_lead_id: requestEmployee?.reporting_lead_id ?? null,
   });
   const isEffectiveApprover = !!approverId && approverId === actingEmployee.id;
-  const isHr = actingEmployee.role === 'hr';
-  if (!isEffectiveApprover && !isHr) {
+  if (!isEffectiveApprover) {
     return NextResponse.json({ error: 'You can only reject WFH requests from your own direct reports' }, { status: 403 });
   }
 

@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     .eq('auth_user_id', user.id)
     .maybeSingle();
 
-  if (!employee || !['hr', 'hr_super_admin', 'manager', 'lead'].includes(employee.role)) {
+  if (!employee || !['hr_super_admin', 'manager', 'lead'].includes(employee.role)) {
     return NextResponse.json({ error: 'Only authorized staff can generate shared links' }, { status: 403 });
   }
 

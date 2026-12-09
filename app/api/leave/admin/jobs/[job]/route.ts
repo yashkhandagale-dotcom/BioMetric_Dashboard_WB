@@ -228,7 +228,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ job
     .select('id, role')
     .eq('auth_user_id', user.id)
     .maybeSingle();
-  if (!caller || (caller.role !== 'hr' && caller.role !== 'hr_super_admin')) {
+  if (!caller || (caller.role !== 'hr_super_admin')) {
     return NextResponse.json({ error: 'HR admin role required to run scheduled jobs' }, { status: 403 });
   }
 

@@ -10,7 +10,7 @@ export type HrAuthResult =
  * Resolves current employee via getCurrentEmployee().
  * Returns:
  * - 401 Unauthorized if not logged in or unrecognized session.
- * - 403 Forbidden if user role is not 'hr' or 'hr_super_admin'.
+ * - 403 Forbidden unless the user is an HR Super Admin.
  */
 export async function requireHrAccess(): Promise<HrAuthResult> {
   const employee = await getCurrentEmployee();
@@ -22,7 +22,7 @@ export async function requireHrAccess(): Promise<HrAuthResult> {
     };
   }
 
-  if (employee.role !== 'hr' && employee.role !== 'hr_super_admin') {
+  if (employee.role !== 'hr_super_admin') {
     return {
       authorized: false,
       response: NextResponse.json(

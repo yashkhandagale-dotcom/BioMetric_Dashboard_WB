@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
   if (!actingEmployee) {
     return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
   }
-  const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+  const isHr = actingEmployee.role === 'hr_super_admin';
   if (!isHr) {
     return NextResponse.json({ error: 'Only HR can send reminders' }, { status: 403 });
   }

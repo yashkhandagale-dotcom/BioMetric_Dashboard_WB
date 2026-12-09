@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
 
   const { data: actingEmployee } = await supabase.from('employees').select('id, role').eq('auth_user_id', user.id).maybeSingle();
-  if (!actingEmployee || !['manager', 'lead', 'hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!actingEmployee || !['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only a manager, lead, or HR can send a reminder' }, { status: 403 });
   }
 

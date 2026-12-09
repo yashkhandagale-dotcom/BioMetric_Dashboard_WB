@@ -55,7 +55,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: 'No employee record linked to this account' }, { status: 403 });
     }
 
-    const isHr = actingEmployee.role === 'hr' || actingEmployee.role === 'hr_super_admin';
+    const isHr = actingEmployee.role === 'hr_super_admin';
     const isSelf = actingEmployee.id === id;
     let isManager = false;
     if (!isHr && !isSelf && (actingEmployee.role === 'manager' || actingEmployee.role === 'lead')) {
@@ -296,7 +296,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // This handler can set role, employment_status, and reporting hierarchy
   // for ANY employee — HR-only, same as every other admin mutation.
   const requester = await getCurrentEmployee();
-  if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+  if (!requester || (requester.role !== 'hr_super_admin')) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
   }
 

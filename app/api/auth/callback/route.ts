@@ -210,7 +210,6 @@ export async function GET(req: NextRequest) {
   // -------------------------------------------------------------------------
 
   const isAdminRole =
-    employee.role === 'hr' ||
     employee.role === 'hr_super_admin';
 
   if (!isCompanyDomain && !isAdminRole) {

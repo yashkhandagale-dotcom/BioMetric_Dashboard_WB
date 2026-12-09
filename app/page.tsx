@@ -82,7 +82,7 @@ export default async function Page({
     }
   }
 
-  const role = employee.role === 'hr' || employee.role === 'hr_super_admin' ? 'hr' : employee.role;
+  const role = employee.role === 'hr_super_admin' ? 'hr' : employee.role;
 
   return <DashboardClient role={role} teamCodes={teamCodes} managedDepartments={managedDepartments} teamError={teamError} />;
 }

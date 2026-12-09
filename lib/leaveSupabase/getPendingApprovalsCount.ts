@@ -18,7 +18,7 @@ export const getPendingApprovalsCount = cache(async function getPendingApprovals
   supabase: SupabaseClient,
   employee: CurrentEmployee
 ): Promise<number> {
-  const isHr = employee.role === 'hr' || employee.role === 'hr_super_admin';
+  const isHr = employee.role === 'hr_super_admin';
   const isLead = employee.role === 'lead';
   const isManager = employee.role === 'manager';
 

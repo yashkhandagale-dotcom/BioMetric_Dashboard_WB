@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
 
   // Resolving an attendance exception (whether by recording a leave or
   // ignoring a false positive) is strictly an HR administrative action.
-  if (!actingEmployee || !['hr', 'hr_super_admin'].includes(actingEmployee.role)) {
+  if (!actingEmployee || !['hr_super_admin'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'Only HR administrators can resolve attendance exceptions.' }, { status: 403 });
   }
 

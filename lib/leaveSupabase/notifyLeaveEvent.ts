@@ -176,7 +176,7 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
 
   // approved / cancelled share the same recipient-resolution logic —
   // "matches original scope" for cancellation per the matrix's last row.
-  const { data: hrEmployees } = await service.from('employees').select('id').in('role', ['hr', 'hr_super_admin']);
+  const { data: hrEmployees } = await service.from('employees').select('id').in('role', ['hr_super_admin']);
 
   const isWideBroadcast =
     !event.isHalfDay && (event.leaveTypeCode === 'PL' || event.leaveTypeCode === 'CL');

@@ -36,7 +36,7 @@ type RowResult = {
 
 export async function POST(req: NextRequest) {
   const requester = await getCurrentEmployee();
-  if (!requester || (requester.role !== 'hr' && requester.role !== 'hr_super_admin')) {
+  if (!requester || (requester.role !== 'hr_super_admin')) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
   }
 
