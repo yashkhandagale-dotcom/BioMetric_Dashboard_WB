@@ -12,9 +12,6 @@ function buildLeaveLookup(leaveRecords: LeaveRecord[] = []): Map<string, LeaveRe
   return m;
 }
 
-function earlyMinsFor(r: AttendanceRecord, t: Thresholds): number {
-  return getEarlyMinutes(r, t.graceMinutes, t.shiftEndMinutes);
-}
 function minsToHHMM(mins: number): string {
   if (mins <= 0) return '0:00';
   return `${Math.floor(mins / 60)}:${(mins % 60).toString().padStart(2, '0')}`;
@@ -74,7 +71,7 @@ export async function exportExcel(
   const absentCount = absentRecords.length;
 
   const lateRecords = presentRecords.filter(r => getLateMinutes(r) > 0);
-  const earlyRecords = presentRecords.filter(r => earlyMinsFor(r, thresholds) > 0);
+  const earlyRecords = presentRecords.filter(r => getEarlyMinutes(r) > 0);
   // Spec v1 §3: Productivity Lost = Σ max(0, target - effective) ÷ (present × target).
   // This previously summed late+early minutes instead — a different, incorrect
   // quantity (someone who came in late but stayed to compensate would be
@@ -110,7 +107,7 @@ export async function exportExcel(
     { Metric: 'Late Rate', Value: presentCount > 0 ? `${((lateRecords.length / presentCount) * 100).toFixed(1)}%` : '—' },
     { Metric: 'Early Exit Rate', Value: presentCount > 0 ? `${((earlyRecords.length / presentCount) * 100).toFixed(1)}%` : '—' },
     { Metric: 'Productivity Lost %', Value: `${productivityLost.toFixed(1)}%` },
-    { Metric: 'Shift Timing', Value: `${minsToTimeStr(thresholds.shiftStartMinutes)} – ${minsToTimeStr(thresholds.shiftEndMinutes)} (${target} effective mins, excl. 1h lunch, ${thresholds.graceMinutes}min grace)` },
+    { Metric: 'Shift Timing', Value: `${minsToTimeStr(thresholds.shiftStartMinutes)} – ${minsToTimeStr(thresholds.shiftEndMinutes)} (${target} effective mins, excl. 1h lunch)` },
     { Metric: 'Total Late Days', Value: lateRecords.length },
     { Metric: 'Total Early Exits', Value: earlyRecords.length },
     { Metric: 'Total On Leave Days', Value: absentCount },
@@ -126,7 +123,7 @@ export async function exportExcel(
     // Recompute counts from raw records so they match our shift policy
     const empPresentRecs = (emp.records || []).filter(r => isPresent(r.status));
     const lateCount = empPresentRecs.filter(r => getLateMinutes(r) > 0).length;
-    const earlyCount = empPresentRecs.filter(r => earlyMinsFor(r, thresholds) > 0).length;
+    const earlyCount = empPresentRecs.filter(r => getEarlyMinutes(r) > 0).length;
     const absentDays = emp.absentDays;
 
     const flags: string[] = [];
@@ -195,7 +192,7 @@ export async function exportExcel(
         }
       }
       if (getLateMinutes(r) > 0) dept.lateCount++;
-      if (earlyMinsFor(r, thresholds) > 0) dept.earlyCount++;
+      if (getEarlyMinutes(r) > 0) dept.earlyCount++;
     } else if (isAbsent(r.status)) {
       dept.absent++;
     }
@@ -252,7 +249,7 @@ export async function exportExcel(
   // ── Sheet 5: Day-wise Detail with Flags ───────────────────────────────────
   const detailRows = records.map(r => {
     const lateMin = getLateMinutes(r);
-    const earlyMin = earlyMinsFor(r, thresholds);
+    const earlyMin = getEarlyMinutes(r);
     const leave = leaveLookup.get(`${r.employeeCode}__${r.date}`);
     const flags: string[] = [];
     if (isAbsent(r.status) && !leave) flags.push(UNMARKED_LEAVE_LABEL);
@@ -294,12 +291,12 @@ export function exportCSV(
   records: AttendanceRecord[],
   label: string,
   leaveRecords: LeaveRecord[] = [],
-  thresholds: Thresholds = DEFAULT_THRESHOLDS
+  _thresholds: Thresholds = DEFAULT_THRESHOLDS
 ): void {
   const leaveLookup = buildLeaveLookup(leaveRecords);
   const rows = records.map(r => {
     const lateMin = getLateMinutes(r);
-    const earlyMin = earlyMinsFor(r, thresholds);
+    const earlyMin = getEarlyMinutes(r);
     const leave = leaveLookup.get(`${r.employeeCode}__${r.date}`);
     const flags: string[] = [];
     if (lateMin > 0) flags.push('Late');

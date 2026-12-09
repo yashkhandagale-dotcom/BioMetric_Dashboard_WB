@@ -27,14 +27,6 @@ function getStatus(value: number, greenThresh: number, amberThresh: number, reve
   }
 }
 
-function minsToClockStr(mins: number): string {
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 || 12;
-  return `${h12}:${m.toString().padStart(2, '0')} ${ampm}`;
-}
-
 const STATUS_COLORS: Record<Status, { dot: string; text: string; bg: string; border: string; glow: string }> = {
   green: {
     dot: 'bg-emerald-500',
@@ -82,7 +74,6 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
 
   const targetMinutes = targetShiftMinutes(t.shiftStartMinutes, t.shiftEndMinutes);
   const targetHours = targetMinutes / 60;
-  const shiftEndStr = minsToClockStr(t.shiftEndMinutes);
 
   const cards: CardDef[] = isDay ? [
     {
@@ -115,27 +106,27 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
     {
       label: 'Late Days',
       value: `${kpi.lateCount}`,
-      sub: `worked fewer than 8 effective hours today`,
+      sub: `Arrived after 9:30 AM`,
       status: kpi.lateCount === 0 ? 'green' : kpi.lateCount <= 5 ? 'amber' : 'red',
       filter: 'late',
       info: {
         title: 'Late Days Today',
-        description: `Employees with recorded effective work time below 8 hours today.`,
-        formula: 'Count of employees with effective work time below 8 hours',
+        description: `Employees who punched in after 9:30 AM today.`,
+        formula: 'Count of employees with punch-in after 9:30 AM',
         example: '5 late days today',
       },
     },
     {
       label: 'Early Exits',
       value: `${kpi.earlyExitCount}`,
-      sub: `${minutesToHHMM(Math.round(kpi.productivityLostHours * 60))} total lost today`,
+      sub: `Under 9 hours between punches`,
       status: kpi.earlyExitCount === 0 ? 'green' : getStatus(kpi.earlyExitRate, t.earlyRateGreen, t.earlyRateAmber, true),
       filter: 'earlyexit',
       info: {
         title: 'Early Exits Today',
-        description: `Employees who checked out before ${shiftEndStr} minus grace period today.`,
-        formula: 'Count of employees with out-time < shift end − grace period',
-        example: '59 early exits — total hours lost shown in subtitle',
+        description: `Employees with fewer than 9 hours between punch-in and punch-out.`,
+        formula: 'Count of employees with punch-out minus punch-in under 9 hours',
+        example: '9:30 AM to 6:00 PM is 30 minutes short',
       },
     },
     {
@@ -199,7 +190,7 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
       filter: 'late',
       info: {
         title: 'Late Rate',
-        description: `Percentage of present days flagged for completing fewer than 8 effective work hours.`,
+        description: `Percentage of present days with punch-in after 9:30 AM.`,
         formula: '(Late days ÷ Present days) × 100%',
         example: '10 late of 80 present = 12.5% (amber).',
       },
@@ -212,7 +203,7 @@ export default function KPICards({ kpi, thresholds = DEFAULT_THRESHOLDS, viewMod
       filter: 'earlyexit',
       info: {
         title: 'Early Exit Rate',
-        description: `% of present days with out-punch before ${shiftEndStr} minus grace. >40% signals a structural policy issue.`,
+        description: `Percentage of present days with fewer than 9 hours between punches.`,
         formula: '(Early exits ÷ Present days) × 100%',
         example: '<15% green · 15–40% amber · >40% red.',
       },

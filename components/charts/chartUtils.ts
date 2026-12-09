@@ -1,5 +1,5 @@
 import { AttendanceRecord, LeaveRecord } from '@/lib/types';
-import { getLateMinutes, computeEarlyMinutes } from '@/lib/useDashboardData';
+import { getLateMinutes, getEarlyMinutes } from '@/lib/useDashboardData';
 
 export function rateColor(rate: number): string {
   if (rate >= 80) return '#34d399';
@@ -62,8 +62,6 @@ export const STATUS_COLORS_CELL: Record<string, string> = {
 
 export function getCellStatus(
   r: AttendanceRecord,
-  graceMinutes: number = 10,
-  shiftEndMinutes?: number,
   leave?: LeaveRecord
 ): string {
   // Leave takes priority over everything else, same as the day-wise
@@ -77,7 +75,7 @@ export function getCellStatus(
   if (s.includes('absent')) return 'absent';
   if (s.includes('present')) {
     if (getLateMinutes(r) > 0) return 'late';
-    if (computeEarlyMinutes(r.outTime, graceMinutes, shiftEndMinutes) > 0) return 'earlyexit';
+    if (getEarlyMinutes(r) > 0) return 'earlyexit';
     return 'present';
   }
   return 'absent';

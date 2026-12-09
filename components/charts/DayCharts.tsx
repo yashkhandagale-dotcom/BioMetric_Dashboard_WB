@@ -20,7 +20,7 @@ function leaveKey(employeeCode: string, date: string): string {
 
 // ── Employee row used inside single-day team drill ───────────────────────────
 function EmployeeAttendanceRow({
-  r, graceMinutes = 10, shiftStartMinutes, shiftEndMinutes,
+  r, shiftStartMinutes, shiftEndMinutes,
 }: {
   r: AttendanceRecord;
   graceMinutes?: number;
@@ -28,7 +28,7 @@ function EmployeeAttendanceRow({
   shiftEndMinutes?: number;
 }) {
   const lateM = getLateMinutes(r);
-  const earlyM = getEarlyMinutes(r, graceMinutes, shiftEndMinutes);
+  const earlyM = getEarlyMinutes(r);
   const lostM = computeProductivityLostMinutes(r, shiftStartMinutes, shiftEndMinutes);
   return (
     <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/15 transition-colors">
@@ -45,7 +45,7 @@ function EmployeeAttendanceRow({
 
 // ── Attendance Today ──────────────────────────────────────────────────────────
 export function DayDeptAttendanceChart({
-  data, onDeptClick, allRecords, graceMinutes = 10, shiftStartMinutes, shiftEndMinutes, leaveMap,
+  data, onDeptClick, allRecords, shiftStartMinutes, shiftEndMinutes, leaveMap,
   date, onPrevDay, onNextDay, canGoPrev, canGoNext,
 }: {
   data: DayDeptSnapshot[];
@@ -83,7 +83,7 @@ export function DayDeptAttendanceChart({
           {present.map(r => (
             <EmployeeAttendanceRow
               key={r.employeeCode} r={r}
-              graceMinutes={graceMinutes} shiftStartMinutes={shiftStartMinutes} shiftEndMinutes={shiftEndMinutes}
+              shiftStartMinutes={shiftStartMinutes} shiftEndMinutes={shiftEndMinutes}
             />
           ))}
           {absent.map(r => {
@@ -217,7 +217,7 @@ export function DayDeptLateChart({
           <p className="text-[var(--text-muted)] text-xs mt-0.5 mb-3">Click a bar to see late employees in that team</p>
         </div>
         <DayNav date={date} onPrevDay={onPrevDay} onNextDay={onNextDay} canGoPrev={canGoPrev} canGoNext={canGoNext} />
-        <InfoTooltip title="Dept Late Days Today" description="Count of employees per department who completed fewer than 8 effective work hours today." />
+        <InfoTooltip title="Dept Late Days Today" description="Count of employees per department who arrived after 9:30 AM today." />
       </div>
       {sorted.length === 0
         ? <div className="h-40 flex items-center justify-center text-[var(--text-muted)] text-sm">No late days today 🎉</div>

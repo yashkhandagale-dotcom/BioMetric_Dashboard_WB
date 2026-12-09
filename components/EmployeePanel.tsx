@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import { X, Clock, LogOut, LogIn, TrendingUp, Zap, AlertTriangle, Info, Tag, Edit2, Trash2, RotateCcw } from 'lucide-react';
 import { EmployeeSummary, Holiday, LeaveRecord } from '@/lib/types';
 import { getLateMinutes, getEarlyMinutes, isWeeklyOff } from '@/lib/useDashboardData';
-import { DEFAULT_THRESHOLDS } from '@/lib/settings';
 import { durationToMinutes, minutesToHHMM } from '@/lib/parseCSV';
 import { actualMinutes, effectiveMinutes } from '@/lib/hoursCalc';
 import { getHolidayName } from '@/lib/holidays';
@@ -92,6 +91,9 @@ function getStatusBadge(status: string, isShortDay: boolean | undefined, lateMin
     if (lateMin > 0) {
       return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-400">Late</span>;
     }
+    if (earlyMin > 0) {
+      return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/15 text-blue-500">Early Exit</span>;
+    }
     return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 text-emerald-400">Present</span>;
   }
   if (s.includes('absent')) return <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-500/20 text-red-400">{UNMARKED_LEAVE_LABEL}</span>;
@@ -100,7 +102,7 @@ function getStatusBadge(status: string, isShortDay: boolean | undefined, lateMin
 }
 
 export default function EmployeePanel({
-employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAULT_THRESHOLDS.graceMinutes, shiftEndMinutes, leaveMap, allDepartments = [], onDepartmentChange, onToast,
+employee, onClose, readOnly, leaveReadOnly, holidays = [], leaveMap, allDepartments = [], onDepartmentChange, onToast,
 }: EmployeePanelProps) {
   const [showDeptEditor, setShowDeptEditor] = useState(false);
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
@@ -344,7 +346,7 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                     const holidayName = getHolidayName(r.date, holidays);
                     const leave = leaveMap?.get(`${r.employeeCode}__${r.date}`);
                     const lateMin = leave && leave.leaveType !== 'half_day' ? 0 : getLateMinutes(r);
-                    const earlyMin = getEarlyMinutes(r, graceMinutes, shiftEndMinutes);
+                    const earlyMin = getEarlyMinutes(r);
                     const missingOut = (!r.outTime || r.outTime === '--' || r.outTime === '') &&
                       (r.status.toLowerCase().includes('present') || r.status.toLowerCase().includes('missed punch'));
                     const dur = durationToMinutes(r.duration);
@@ -383,13 +385,13 @@ employee, onClose, readOnly, leaveReadOnly, holidays = [], graceMinutes = DEFAUL
                         <td className="px-2 py-2">
                           <div className="flex items-center gap-1 relative">
                             {lateMin > 0 && (
-                              <span className="text-amber-400 flex items-center" title={`${lateMin} min short of 8 effective hours`}>
-                                🕐{r.lateIsEstimated && <Info className="w-2.5 h-2.5 ml-0.5 text-[var(--text-muted)]" />}
+                              <span className="text-amber-400 flex items-center" title={`${lateMin} min after 9:30 AM`}>
+                                🕐
                               </span>
                             )}
                             {earlyMin > 0 && (
-                              <span className="text-blue-400 flex items-center" title={`${earlyMin}m early${r.earlyIsEstimated ? ' (estimated — no Early By value in source data)' : ' (from machine)'}`}>
-                                ⬅{r.earlyIsEstimated && <Info className="w-2.5 h-2.5 ml-0.5 text-[var(--text-muted)]" />}
+                              <span className="text-blue-400 flex items-center" title={`${earlyMin} min short of 9 hours`}>
+                                ⬅
                               </span>
                             )}
                             {(r.punchCount ?? 1) >= 3 && <span className="text-amber-400" title="Frequent punch">⚡</span>}

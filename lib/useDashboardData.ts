@@ -106,29 +106,20 @@ function stdDevMinutes(values: number[]): number | undefined {
   return Math.sqrt(variance);
 }
 
-export function computeEarlyMinutes(
-  outTime: string,
-  graceMinutes: number = 10,
-  shiftEnd: number = SHIFT_END_MINUTES
-): number {
-  const outMins = timeStringToMinutes(outTime);
-  if (outMins <= 0) return 0;
-  return Math.max(0, shiftEnd - graceMinutes - outMins);
-}
+const REQUIRED_PUNCH_SPAN_MINUTES = 9 * 60;
 
-// Late measures the shortfall against eight effective work hours.
 export function getLateMinutes(r: AttendanceRecord): number {
   if (!isPresent(r.status) || r.isShortDay || isMissedPunchOut(r.status)) return 0;
-  const worked = effectiveMinutes(durationToMinutes(r.duration), r.outTime, r.inTime);
-  return worked === null ? 0 : Math.max(0, SHIFT_MINUTES - worked);
+  const punchIn = timeStringToMinutes(r.inTime);
+  return punchIn < 0 ? 0 : Math.max(0, punchIn - SHIFT_START_MINUTES);
 }
 
-export function getEarlyMinutes(
-  r: AttendanceRecord,
-  graceMinutes: number,
-  shiftEnd: number = SHIFT_END_MINUTES
-): number {
-  return computeEarlyMinutes(r.outTime, graceMinutes, shiftEnd);
+export function getEarlyMinutes(r: AttendanceRecord): number {
+  if (!isPresent(r.status) || r.isShortDay || isMissedPunchOut(r.status)) return 0;
+  const punchIn = timeStringToMinutes(r.inTime);
+  const punchOut = timeStringToMinutes(r.outTime);
+  if (punchIn < 0 || punchOut <= punchIn) return 0;
+  return Math.max(0, REQUIRED_PUNCH_SPAN_MINUTES - (punchOut - punchIn));
 }
 
 /**
@@ -265,7 +256,7 @@ export function computeEmployeeKPIs(
   records: AttendanceRecord[],
   leaveMap: Map<string, LeaveRecord>,
   holidays: Holiday[] = [],
-  grace: number = 10,
+  _grace: number = 10,
   shiftStart: number = SHIFT_START_MINUTES,
   shiftEnd: number = SHIFT_END_MINUTES
 ): ComparisonKPIs {
@@ -321,7 +312,7 @@ export function computeEmployeeKPIs(
   const avgHoursPerDay = presentWithDuration.length > 0 ? totalEffectiveMins / presentWithDuration.length / 60 : 0;
 
   const lateRecords = presentRecords.filter((r) => getLateMinutes(r) > 0);
-  const earlyRecords = presentRecords.filter((r) => getEarlyMinutes(r, grace, shiftEnd) > 0);
+  const earlyRecords = presentRecords.filter((r) => getEarlyMinutes(r) > 0);
   const lateArrivalRate = presentRecords.length > 0 ? (lateRecords.length / presentRecords.length) * 100 : 0;
   const earlyExitRate = presentRecords.length > 0 ? (earlyRecords.length / presentRecords.length) * 100 : 0;
 
@@ -444,7 +435,7 @@ export function useDashboardData(
         }
 
         if (getLateMinutes(r) > 0) lateCount++;
-        if (getEarlyMinutes(r, grace, shiftEnd) > 0) earlyExitCount++;
+        if (getEarlyMinutes(r) > 0) earlyExitCount++;
         totalLostMins += computeProductivityLostMinutes(r, shiftStart, shiftEnd);
       } else if (isAbsent(r.status)) {
         unexplainedAbsentCount++;
@@ -482,7 +473,7 @@ export function useDashboardData(
       halfDayCount,
       productivityLostHours: totalLostMins / 60,
     };
-  }, [filtered, holidays, grace, shiftStart, shiftEnd, thresholds.frequentPunchCount, leaveMap]);
+  }, [filtered, holidays, shiftStart, shiftEnd, thresholds.frequentPunchCount, leaveMap]);
 
   const employeeSummaries: EmployeeSummary[] = useMemo(() => {
     const map = new Map<string, EmployeeSummary>();
@@ -554,7 +545,7 @@ export function useDashboardData(
           // store effective minutes (lunch deducted only for 13:00–14:00 overlap)
           emp.totalMinutes += effectiveMinutes(mins, r.outTime, r.inTime) ?? 0;
           if (getLateMinutes(r) > 0) emp.lateCount++;
-          if (getEarlyMinutes(r, grace, shiftEnd) > 0) emp.earlyExitCount++;
+          if (getEarlyMinutes(r) > 0) emp.earlyExitCount++;
         } else if (isAbsent(r.status)) {
           emp.unmarkedAbsentDays = (emp.unmarkedAbsentDays || 0) + 1;
           emp.absentDays++;
@@ -604,7 +595,7 @@ export function useDashboardData(
       emp.avgLateMinutes = lateMinsArr.length > 0
         ? Math.round(lateMinsArr.reduce((a, b) => a + b, 0) / lateMinsArr.length) : 0;
 
-      const earlyMinsArr = presentRecs.map(r => getEarlyMinutes(r, grace, shiftEnd)).filter(m => m > 0);
+      const earlyMinsArr = presentRecs.map(r => getEarlyMinutes(r)).filter(m => m > 0);
       emp.avgEarlyExitMinutes = earlyMinsArr.length > 0
         ? Math.round(earlyMinsArr.reduce((a, b) => a + b, 0) / earlyMinsArr.length) : 0;
 
@@ -623,14 +614,14 @@ export function useDashboardData(
           inTime: r.inTime,
           outTime: r.outTime,
           lateMinutes: getLateMinutes(r),
-          earlyMinutes: getEarlyMinutes(r, grace, shiftEnd),
+          earlyMinutes: getEarlyMinutes(r),
         }))
         .filter(d => d.lateMinutes > 0 || d.earlyMinutes > 0)
         .sort((a, b) => a.date.localeCompare(b.date));
 
       return emp;
     });
-  }, [filtered, holidays, grace, shiftStart, shiftEnd, thresholds.frequentPunchCount, thresholds.attendanceRateGreen, thresholds.attendanceRateAmber, leaveMap]);
+  }, [filtered, holidays, shiftStart, shiftEnd, thresholds.frequentPunchCount, thresholds.attendanceRateGreen, thresholds.attendanceRateAmber, leaveMap]);
 
   const dailyTrend: DailyTrend[] = useMemo(() => {
     const byDate = new Map<string, {
@@ -656,7 +647,7 @@ export function useDashboardData(
       } else if (isPresent(r.status)) {
         d.present++;
         if (getLateMinutes(r) > 0) d.late++;
-        if (getEarlyMinutes(r, grace, shiftEnd) > 0) d.earlyExit++;
+        if (getEarlyMinutes(r) > 0) d.earlyExit++;
         d.lostMins += computeProductivityLostMinutes(r, shiftStart, shiftEnd);
       } else if (isAbsent(r.status)) {
         d.absentees.push(r.employeeName || r.employeeCode);
@@ -677,7 +668,7 @@ export function useDashboardData(
         hoursLost: lostMins / 60,
         shortDayCount: shortDay,
       }));
-  }, [filtered, holidays, grace, shiftStart, shiftEnd, leaveMap]);
+  }, [filtered, holidays, shiftStart, shiftEnd, leaveMap]);
 
   const deptAttendance: DeptAttendance[] = useMemo(() => {
     const byDept = new Map<string, { present: number; total: number; lostMins: number }>();
@@ -707,7 +698,7 @@ export function useDashboardData(
         };
       })
       .sort((a, b) => a.rate - b.rate);
-  }, [filtered, holidays, grace, shiftStart, shiftEnd, thresholds.attendanceRateGreen, thresholds.attendanceRateAmber, leaveMap]);
+  }, [filtered, holidays, shiftStart, shiftEnd, thresholds.attendanceRateGreen, thresholds.attendanceRateAmber, leaveMap]);
 
   const officeAttendance: OfficeAttendance[] = useMemo(() => {
     const source = allOfficeRecords.length > 0 ? allOfficeRecords : records;
@@ -781,7 +772,7 @@ export function useDashboardData(
       } else if (isPresent(r.status) && !r.isShortDay) {
         d.present++;
         if (getLateMinutes(r) > 0) d.late++;
-        if (getEarlyMinutes(r, grace, shiftEnd) > 0) d.early++;
+        if (getEarlyMinutes(r) > 0) d.early++;
         d.lostMins += computeProductivityLostMinutes(r, shiftStart, shiftEnd);
       } else if (isAbsent(r.status)) {
         d.absent++;
@@ -794,7 +785,7 @@ export function useDashboardData(
         hoursLost: lostMins / 60, scheduledCount: total,
       }))
       .sort((a, b) => b.presentCount - a.presentCount);
-  }, [filtered, isSingleDay, grace, shiftStart, shiftEnd, leaveMap]);
+  }, [filtered, isSingleDay, shiftStart, shiftEnd, leaveMap]);
 
   const availableDates = useMemo(() => {
     const base = records.filter((r) => {

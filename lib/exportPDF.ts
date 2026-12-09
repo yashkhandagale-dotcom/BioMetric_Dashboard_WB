@@ -12,14 +12,8 @@ const COMPANY_NAME = 'WonderBiz Technologies';
 // NOTE ON CORRECTNESS: this file used to keep its own copy of the
 // present/absent/late/early logic, with a hardcoded 9:30–18:30 shift and NO
 // grace period. That meant the PDF's numbers could silently drift from what
-// the live dashboard shows, and per-employee "Avg Hours" was reading field
-// names that don't exist on EmployeeSummary and always fell back to 0.00h.
-// Every calculation below now reuses the exact same shared functions the
-// dashboard uses (imported from useDashboardData.ts) so a manager never sees
-// a number in the PDF that disagrees with what's on their screen. Grace was
-// fixed first; Shift Start/End is now threaded too (see `shiftStart`/
-// `shiftEnd` below) instead of silently falling back to the 09:30–18:30
-// default when an office has configured a different shift window.
+// the live dashboard shows. The PDF uses the shared attendance calculations
+// and passes the configured shift window for productivity lost.
 // ────────────────────────────────────────────────────────────────────────────
 
 function hhmmToHours(hhmm: string | undefined): number {
@@ -285,7 +279,6 @@ export async function exportPDF(
 
   const genDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   const offices = [...new Set(records.map(r => r.officeCode))].filter(Boolean).join(', ') || '—';
-  const grace = thresholds?.graceMinutes ?? 10;
   // Spec v1: this file previously hardcoded 09:30–18:30 here (see the header
   // comment above) instead of reading Shift Start/End from Settings — the
   // one remaining place that policy was ignored even after Grace was fixed.
@@ -320,7 +313,7 @@ export async function exportPDF(
   const absenteeismRate = scheduled > 0 ? (absentCount / scheduled) * 100 : 0;
 
   const lateCount = presentRecs.filter(r => getLateMinutes(r) > 0).length;
-  const earlyCount = presentRecs.filter(r => getEarlyMinutes(r, grace, shiftEnd) > 0).length;
+  const earlyCount = presentRecs.filter(r => getEarlyMinutes(r) > 0).length;
   const lateRate = presentCount > 0 ? (lateCount / presentCount) * 100 : 0;
   const earlyRate = presentCount > 0 ? (earlyCount / presentCount) * 100 : 0;
 
