@@ -71,5 +71,6 @@ export async function POST(req: NextRequest) {
     notes: result.notes,
     would_be_lwp: result.wouldBeLwp,
     current_balance: result.currentBalance,
+    projected_carry_forward: result.projectedCarryForward ?? false,
   });
 }

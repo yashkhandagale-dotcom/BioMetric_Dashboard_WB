@@ -24,6 +24,7 @@ type PreviewState = {
   notes: string[];
   wouldBeLwp: boolean;
   currentBalance: number | null;
+  projectedCarryForward: boolean;
   error: string | null;
 };
 
@@ -33,6 +34,7 @@ const EMPTY_PREVIEW: PreviewState = {
   notes: [],
   wouldBeLwp: false,
   currentBalance: null,
+  projectedCarryForward: false,
   error: null,
 };
 
@@ -183,6 +185,7 @@ export default function ApplyLeaveForm({
           notes: body.notes ?? [],
           wouldBeLwp: !!body.would_be_lwp,
           currentBalance: body.current_balance,
+          projectedCarryForward: body.projected_carry_forward ?? false,
           error: null,
         });
       } catch {
@@ -522,7 +525,7 @@ export default function ApplyLeaveForm({
 
               <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
-                  Available {leaveTypeCode} Balance
+                  {preview.projectedCarryForward ? 'Available projected PL carry-forward' : `Available ${leaveTypeCode} Balance`}
                 </span>
                 <span className="text-xl font-black text-[var(--text-primary)] mt-1 block">
                   {preview.currentBalance !== null ? `${preview.currentBalance} days` : leaveTypeCode === 'LWP' ? 'No paid balance needed' : 'Balance unavailable'}

@@ -199,6 +199,45 @@ export interface PreviewLeavePolicyParams {
   dayBreakdown?: DayBreakdownItem[];
 }
 
+async function getAdvancePlBalance(
+  service: SupabaseClient,
+  employeeId: string,
+  startDate: string,
+  endDate: string,
+): Promise<{ balance: number; error?: never } | { balance?: never; error: string } | null> {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const currentFY = fyStartYearForDate(today);
+  const requestFY = fyStartYearForDate(startDate);
+  if (requestFY !== currentFY + 1 || fyStartYearForDate(endDate) !== requestFY) return null;
+
+  const [current, pending] = await Promise.all([
+    getEmployeeBalancesByFY(service, currentFY, employeeId),
+    service.from('leave_requests')
+      .select('total_days, leave_types!inner(code)')
+      .eq('employee_id', employeeId)
+      .eq('status', 'pending')
+      .eq('leave_types.code', 'PL')
+      .gte('start_date', `${requestFY}-03-25`)
+      .lt('start_date', `${requestFY + 1}-03-25`),
+  ]);
+  if (current.error || pending.error) {
+    return { error: 'Could not check projected Planned Leave carry-forward. Please try again.' };
+  }
+
+  const row = current.rows[0];
+  const carryForward = Math.max(0, Math.min(7, (row?.SL ?? 0) + (row?.CL ?? 0) + (row?.PL ?? 0)));
+  const requested = (pending.data ?? []).reduce((sum, request) => sum + Number(request.total_days), 0);
+  return { balance: Math.max(0, Number((carryForward - requested).toFixed(2))) };
+}
+
+function advancePlNote(balance: number, totalDays: number): string {
+  if (totalDays > balance) {
+    return `Pending requests are included in the projected carry-forward available to this request (${balance} PL days). You can submit now. HR or your manager can review the paid balance after rollover.`;
+  }
+  const remaining = Number((balance - totalDays).toFixed(2));
+  return `This request fits within your projected PL carry-forward. It would leave ${remaining} projected PL days after pending requests. Your paid balance is confirmed at rollover.`;
+}
+
 export interface PreviewLeavePolicyResult {
   totalDays: number;
   notes: string[];
@@ -208,6 +247,7 @@ export interface PreviewLeavePolicyResult {
   // submit response, just computed ahead of time.
   wouldBeLwp: boolean;
   currentBalance: number | null;
+  projectedCarryForward?: boolean;
   error?: string;
 }
 
@@ -317,6 +357,16 @@ export async function previewLeavePolicy(
   // of a request silently flipping to LWP behind their back later.
   let currentBalance: number | null = null;
   if (!wouldBeLwp && leaveType.code !== 'LWP') {
+    const advance = leaveType.code === 'PL'
+      ? await getAdvancePlBalance(service, employeeId, startDate, effectiveEndDate)
+      : null;
+    if (advance?.error) {
+      return { totalDays, notes, wouldBeLwp, currentBalance, error: advance.error };
+    }
+    if (advance?.balance != null) {
+      notes.push(advancePlNote(advance.balance, totalDays));
+      return { totalDays, notes, wouldBeLwp, currentBalance: advance.balance, projectedCarryForward: true };
+    }
     const fyStartYear = fyStartYearForDate(startDate);
     const { rows: balanceRows, error: balanceError } = await getEmployeeBalancesByFY(service, fyStartYear, employeeId);
     if (balanceError) {
@@ -481,6 +531,18 @@ async function createAndMaybeApprove(
   }
 
   const initialStatus: 'approved' | 'pending' = source === 'hr_manual' ? 'approved' : 'pending';
+
+  if (source === 'self_apply' && leaveTypeForInsert.code === 'PL') {
+    const advance = await getAdvancePlBalance(service, employeeId, startDate, effectiveEndDate);
+    if (advance?.error) {
+      return {
+        requestId: null,
+        violation: { type: 'balance_unavailable', reason: advance.error },
+        convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
+      };
+    }
+    if (advance?.balance != null) policyNotes.push(advancePlNote(advance.balance, totalDays));
+  }
 
   if (source === 'hr_manual' && leaveTypeForInsert.code === 'LWP') {
     const { error } = await service.from('leave_balances').upsert({
