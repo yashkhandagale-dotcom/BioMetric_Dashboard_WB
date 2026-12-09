@@ -22,25 +22,27 @@ export async function GET(_req: NextRequest) {
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
 
-  const { data: actingEmployee } = await supabase.from('employees').select('id').eq('auth_user_id', user.id).maybeSingle();
+  const { data: actingEmployee, error: employeeError } = await supabase
+    .from('employees').select('id, employee_code, office').eq('auth_user_id', user.id).maybeSingle();
+  if (employeeError) return NextResponse.json({ error: 'Could not load employee record' }, { status: 500 });
   if (!actingEmployee) return NextResponse.json({ error: 'Employee record not found for this account' }, { status: 403 });
 
   const service = createLeaveServiceClient();
-  const { exceptions, error } = await getMyUnmarkedAttendanceExceptions(service, actingEmployee.id);
-  if (error) return NextResponse.json({ error }, { status: 500 });
-
-  // Fetch submitted requests from attendance_exceptions where employee_choice is set
-  const { data: exceptionRows } = await service
-    .from('attendance_exceptions')
-    .select(`
-      id, exception_date, exception_type, employee_choice, employee_note, updated_at,
-      regularisation_id, leave_request_id,
-      leave_regularisations:regularisation_id ( id, status ),
-      leave_requests:leave_request_id ( id, status )
-    `)
-    .eq('employee_id', actingEmployee.id)
-    .not('employee_choice', 'is', null)
-    .order('exception_date', { ascending: false });
+  const [{ exceptions, error }, { data: exceptionRows, error: requestsError }] = await Promise.all([
+    getMyUnmarkedAttendanceExceptions(service, actingEmployee),
+    service
+      .from('attendance_exceptions')
+      .select(`
+        id, exception_date, exception_type, employee_choice, employee_note, updated_at,
+        regularisation_id, leave_request_id,
+        leave_regularisations:regularisation_id ( id, status ),
+        leave_requests:leave_request_id ( id, status )
+      `)
+      .eq('employee_id', actingEmployee.id)
+      .not('employee_choice', 'is', null)
+      .order('exception_date', { ascending: false }),
+  ]);
+  if (error || requestsError) return NextResponse.json({ error: 'Could not load attendance exceptions.' }, { status: 500 });
 
   type RawExceptionRow = {
     id: string;

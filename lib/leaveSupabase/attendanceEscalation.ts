@@ -8,7 +8,7 @@ import {
 } from './applyLeavePolicyAndMutateBalance';
 import { createEmployeeRegularisationRequest, notifyEmployeeRegularisationRequest } from './regularisation';
 import type { TrackerLeaveTypeCode } from './leaveTypeMap';
-import { getAttendanceExceptionsAllPending } from '../attendanceExceptions';
+import { getAttendanceExceptionsAllPending, selectAllRows, type AttendanceExceptionScope } from '../attendanceExceptions';
 import { loadScheduledCoverage, scheduledSessionForDate, workingHalfHasPunches } from '../scheduledWorkCoverage';
 import { getLeavePolicyConfig } from './leaveConfig';
 
@@ -77,19 +77,9 @@ type ExceptionRow = {
 
 // ---------------------------------------------------------------------
 // getMyUnmarkedAttendanceExceptions — backs the employee-facing review
-// cards on /leave/me (§C.2). Reuses the exact same detection HR's
-// Absentees/Half Day tabs already run (getAttendanceExceptionsAllPending,
-// scoped down to this one employee) rather than a second classifier, so
-// the two views can never disagree about what counts as unmarked.
-//
-// Detection alone doesn't have stable ids to respond against, so any
-// candidate not yet backed by a real attendance_exceptions row gets one
-// created here, lazily, on read — resolution='pending',
-// employee_choice=null. Safe to upsert: getAttendanceExceptionsAllPending
-// already excludes anything with employee_choice set or resolution !=
-// 'pending' (see attendanceExceptions.ts), so any candidate reaching
-// this point is guaranteed to either have no row yet or an already-bare
-// pending/unmarked one.
+// cards on the Attendance tab. Classification matches the HR review tabs.
+// Persist pending rows only when the candidate needs a stable ID or its
+// punch evidence has changed.
 // ---------------------------------------------------------------------
 export type MyUnmarkedException = {
   id: string;
@@ -102,56 +92,91 @@ export type MyUnmarkedException = {
 
 export async function getMyUnmarkedAttendanceExceptions(
   service: SupabaseClient,
-  employeeId: string
+  employee: AttendanceExceptionScope
 ): Promise<{ exceptions: MyUnmarkedException[]; error: string | null }> {
-  let range;
+  type PendingRow = Pick<ExceptionRow, 'id' | 'exception_date' | 'exception_type' | 'first_punch' | 'last_punch'> & {
+    resolution_note: string | null;
+  };
+  const columns = 'id, exception_date, exception_type, first_punch, last_punch, resolution_note';
+  const readPending = () => selectAllRows<PendingRow>((from, to) => service.from('attendance_exceptions')
+    .select(columns)
+    .eq('employee_id', employee.id)
+    .eq('resolution', 'pending')
+    .is('employee_choice', null)
+    .order('exception_date')
+    .range(from, to));
   try {
-    range = await getAttendanceExceptionsAllPending(service);
+    const [range, pending] = await Promise.all([
+      getAttendanceExceptionsAllPending(service, employee),
+      readPending(),
+    ]);
+    if (pending.error) throw new Error(pending.error.message);
+    const rows = [
+      ...range.absentees.map((a) => ({
+        employee_id: employee.id,
+        exception_date: a.date,
+        exception_type: 'absent' as const,
+        first_punch: null,
+        last_punch: null,
+        resolution: 'pending' as const,
+      })),
+      ...range.halfDayCandidates.map((h) => ({
+        employee_id: employee.id,
+        exception_date: h.date,
+        exception_type: 'possible_half_day' as const,
+        first_punch: h.firstPunch,
+        last_punch: h.lastPunch,
+        resolution: 'pending' as const,
+      })),
+    ];
+
+    const byDate = new Map(pending.data.map(row => [row.exception_date, row]));
+    const missing = rows.filter(row => !byDate.has(row.exception_date));
+    if (missing.length) {
+      const { data, error } = await service.from('attendance_exceptions')
+        .upsert(missing, { onConflict: 'employee_id,exception_date', ignoreDuplicates: true })
+        .select(columns);
+      if (error) throw new Error(error.message);
+      const inserted = data ?? [];
+      if (inserted.length < missing.length) {
+        const current = await readPending();
+        if (current.error) throw new Error(current.error.message);
+        byDate.clear();
+        for (const row of current.data) byDate.set(row.exception_date, row);
+      } else {
+        for (const row of inserted) byDate.set(row.exception_date, row);
+      }
+    }
+
+    const exceptions: MyUnmarkedException[] = [];
+    for (const row of rows) {
+      let existing = byDate.get(row.exception_date);
+      if (!existing) continue;
+      if (existing.exception_type !== row.exception_type || existing.first_punch !== row.first_punch || existing.last_punch !== row.last_punch) {
+        const { data, error } = await service.from('attendance_exceptions')
+          .update({ exception_type: row.exception_type, first_punch: row.first_punch, last_punch: row.last_punch })
+          .eq('id', existing.id)
+          .eq('resolution', 'pending')
+          .is('employee_choice', null)
+          .select(columns)
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        if (!data) continue;
+        existing = data;
+      }
+      exceptions.push({
+        id: existing.id,
+        date: row.exception_date,
+        kind: row.exception_type,
+        firstPunch: row.first_punch,
+        lastPunch: row.last_punch,
+        reason: existing.resolution_note,
+      });
+    }
+    return { exceptions, error: null };
   } catch (err) {
     return { exceptions: [], error: err instanceof Error ? err.message : 'Could not load attendance exceptions.' };
   }
-
-  const myAbsentees = range.absentees.filter((a) => a.employeeId === employeeId);
-  const myHalfDays = range.halfDayCandidates.filter((h) => h.employeeId === employeeId);
-  if (myAbsentees.length === 0 && myHalfDays.length === 0) return { exceptions: [], error: null };
-
-  const rows = [
-    ...myAbsentees.map((a) => ({
-      employee_id: employeeId,
-      exception_date: a.date,
-      exception_type: 'absent' as const,
-      first_punch: null as string | null,
-      last_punch: null as string | null,
-      resolution: 'pending' as const,
-    })),
-    ...myHalfDays.map((h) => ({
-      employee_id: employeeId,
-      exception_date: h.date,
-      exception_type: 'possible_half_day' as const,
-      first_punch: h.firstPunch,
-      last_punch: h.lastPunch,
-      resolution: 'pending' as const,
-    })),
-  ];
-
-
-  const { data: upserted, error } = await service
-    .from('attendance_exceptions')
-    .upsert(rows, { onConflict: 'employee_id,exception_date', ignoreDuplicates: false })
-    .select('id, exception_date, exception_type, first_punch, last_punch, resolution_note');
-  if (error) return { exceptions: [], error: error.message };
-
-  return {
-    exceptions: (upserted ?? []).map((r) => ({
-      id: r.id,
-      date: r.exception_date,
-      kind: r.exception_type as 'absent' | 'possible_half_day',
-      firstPunch: r.first_punch,
-      lastPunch: r.last_punch,
-      reason: r.resolution_note,
-    })),
-    error: null,
-  };
 }
 
 // ---------------------------------------------------------------------

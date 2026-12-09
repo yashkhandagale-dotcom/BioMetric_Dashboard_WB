@@ -462,8 +462,11 @@ export async function getAttendanceExceptions(
  * queries, not one per day) so the default view really is "everything
  * pending," full stop.
  */
+export type AttendanceExceptionScope = { id: string; employee_code: string; office: string };
+
 export async function getAttendanceExceptionsAllPending(
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  employee?: AttendanceExceptionScope,
 ): Promise<ExceptionRangeResult> {
   const [{ data: earliestRow }, latestDate] = await Promise.all([
     supabase.from('attendance_records').select('date').order('date', { ascending: true }).limit(1),
@@ -474,7 +477,7 @@ export async function getAttendanceExceptionsAllPending(
     // No attendance data uploaded at all yet — nothing to show.
     return { absentees: [], halfDayCandidates: [], startDate: latestDate, endDate: latestDate };
   }
-  return getAttendanceExceptionsRange(supabase, earliestDate, latestDate);
+  return getAttendanceExceptionsRange(supabase, earliestDate, latestDate, { employee });
 }
 
 /**
@@ -490,10 +493,11 @@ export async function getAttendanceExceptionsRange(
   supabase: SupabaseClient,
   rangeStart: string,
   rangeEnd: string,
-  options?: { includePendingRegularisations?: boolean },
+  options?: { includePendingRegularisations?: boolean; employee?: AttendanceExceptionScope },
 ): Promise<ExceptionRangeResult> {
   const startDate = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
   const endDate = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
+  const employee = options?.employee;
   const startYear = startDate.slice(0, 4);
   const endYear = endDate.slice(0, 4);
   const years = Array.from(
@@ -511,60 +515,67 @@ export async function getAttendanceExceptionsRange(
     { data: regularised, error: regularisedError },
     { rows: scheduled, error: scheduledError },
   ] = await Promise.all([
-    selectAllRows<EmployeeRow>((from, to) =>
-      supabase
+    selectAllRows<EmployeeRow>((from, to) => {
+      const query = supabase
         .from('employees')
         .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, is_deleted')
         .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .neq('employment_status', 'exited')
-        .eq('is_deleted', false)
-        .range(from, to)
-    ),
-    selectAllRows<Required<AttendanceRow>>((from, to) =>
-      supabase
+        .eq('is_deleted', false);
+      if (employee) query.eq('id', employee.id);
+      return query.order('id').range(from, to);
+    }),
+    selectAllRows<Required<AttendanceRow>>((from, to) => {
+      const query = supabase
         .from('attendance_records')
         .select('employee_code, date, office_code, in_time, out_time, duration, status, punch_count, punch_records')
         .gte('date', startDate)
-        .lte('date', endDate)
-        .range(from, to)
-    ),
+        .lte('date', endDate);
+      if (employee) query.eq('employee_code', employee.employee_code);
+      return query.order('id').range(from, to);
+    }),
     // Leave overlapping the range (not just leave fully inside it) — a
     // request that started before the range and ends inside it (or vice
     // versa) should still exempt the in-range days it covers.
-    selectAllRows<{ employee_id: string; start_date: string; end_date: string }>((from, to) =>
-      supabase
+    selectAllRows<{ employee_id: string; start_date: string; end_date: string }>((from, to) => {
+      const query = supabase
         .from('leave_requests')
         .select('employee_id, start_date, end_date')
         .eq('status', 'approved')
         .lte('start_date', endDate)
-        .gte('end_date', startDate)
-        .range(from, to)
-    ),
-    selectAllRows<{ employee_id: string; event_type: string; event_date: string }>((from, to) =>
-      supabase
+        .gte('end_date', startDate);
+      if (employee) query.eq('employee_id', employee.id);
+      return query.order('id').range(from, to);
+    }),
+    selectAllRows<{ employee_id: string; event_type: string; event_date: string }>((from, to) => {
+      const query = supabase
         .from('workforce_events')
         .select('employee_id, event_type, event_date')
         .gte('event_date', startDate)
-        .lte('event_date', endDate)
-        .range(from, to)
-    ),
-    selectAllRows<{ office_code: string; date: string; name: string }>((from, to) =>
-      supabase.from('custom_holidays').select('office_code, date, name').in('year', years).range(from, to)
-    ),
+        .lte('event_date', endDate);
+      if (employee) query.eq('employee_id', employee.id);
+      return query.order('id').range(from, to);
+    }),
+    selectAllRows<{ office_code: string; date: string; name: string }>((from, to) => {
+      const query = supabase.from('custom_holidays').select('office_code, date, name').in('year', years);
+      if (employee) query.eq('office_code', employee.office);
+      return query.order('id').range(from, to);
+    }),
     // Same "already handled" widening as getAttendanceExceptions above —
     // excludes resolved rows AND rows where the employee has already
     // made a choice via /leave/me, even while that choice still awaits
     // manager approval.
-    selectAllRows<{ employee_id: string; exception_date: string; resolution: string; employee_choice: string | null }>((from, to) =>
-      supabase
+    selectAllRows<{ employee_id: string; exception_date: string; resolution: string; employee_choice: string | null }>((from, to) => {
+      const query = supabase
         .from('attendance_exceptions')
         .select('employee_id, exception_date, resolution, employee_choice')
         .gte('exception_date', startDate)
-        .lte('exception_date', endDate)
-        .range(from, to)
-    ),
-    getApprovedRegularisedDays(supabase, startDate, endDate),
-    loadScheduledCoverage(createLeaveServiceClient(), startDate, endDate),
+        .lte('exception_date', endDate);
+      if (employee) query.eq('employee_id', employee.id);
+      return query.order('id').range(from, to);
+    }),
+    getApprovedRegularisedDays(supabase, startDate, endDate, employee?.id),
+    loadScheduledCoverage(employee ? supabase : createLeaveServiceClient(), startDate, endDate, employee?.id),
   ]);
 
   const firstError = employeesError || attendanceError || leaveError || eventsError || holidaysError || resolvedError || regularisedError || scheduledError;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Clock,
   CalendarCheck,
@@ -386,24 +386,37 @@ export default function MyAttendanceExceptions() {
   const [rows, setRows] = useState<UnmarkedException[]>([]);
   const [submittedRequests, setSubmittedRequests] = useState<SubmittedAttendanceRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const requestRef = useRef<AbortController | null>(null);
   const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
     setLoading(true);
+    setLoadError(false);
     try {
-      const res = await fetch('/api/leave/me/attendance-exceptions');
+      const res = await fetch('/api/leave/me/attendance-exceptions', { signal: request.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error('Attendance request failed');
       const body = await res.json();
+      if (request.signal.aborted) return;
       setRows(body.exceptions ?? []);
       setSubmittedRequests(body.submittedRequests ?? []);
+      setLoaded(true);
+    } catch {
+      if (!request.signal.aborted) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
+    return () => requestRef.current?.abort();
   }, [load]);
 
   const currentListLength = activeTab === 'needs_action' ? rows.length : submittedRequests.length;
@@ -431,9 +444,10 @@ export default function MyAttendanceExceptions() {
 
   const pendingCount = submittedRequests.filter((r) => r.status === 'pending').length;
 
-  if (loading) {
+  if (loading && !loaded) {
     return (
       <div className="space-y-3">
+        <p role="status" className="text-sm text-[var(--text-muted)]">Loading attendance exceptions…</p>
         <div className="h-16 rounded-2xl bg-[var(--bg-elevated)]/60 animate-pulse" />
         <div className="h-16 rounded-2xl bg-[var(--bg-elevated)]/60 animate-pulse" />
         <div className="h-16 rounded-2xl bg-[var(--bg-elevated)]/60 animate-pulse" />
@@ -441,8 +455,18 @@ export default function MyAttendanceExceptions() {
     );
   }
 
+  const retryMessage = loadError && (
+    <div role="alert" className="flex items-center gap-3 text-sm text-red-600 dark:text-red-400">
+      <span>{loaded ? 'Could not refresh attendance.' : 'Could not load attendance.'}</span>
+      <button type="button" className="font-semibold underline" onClick={() => void load()}>Retry</button>
+    </div>
+  );
+  if (!loaded) return retryMessage;
+
   return (
     <div className="space-y-4">
+      {loading && <p role="status" className="text-sm text-[var(--text-muted)]">Updating attendance…</p>}
+      {retryMessage}
       {submissionNotice && (
         <p role="status" className="text-sm text-[var(--text-primary)]">{submissionNotice}</p>
       )}
@@ -521,16 +545,17 @@ export default function MyAttendanceExceptions() {
                 onToggle={() => setOpenId(openId === row.id ? null : row.id)}
                 onSubmitted={(outcome) => {
                   setOpenId(null);
+                  setRows(previous => previous.filter(item => item.id !== row.id));
                   if (outcome === 'resolved') {
                     setSubmissionNotice('Missed punch resolved.');
                   } else if (outcome === 'review') {
                     setSubmissionNotice('Monthly self-resolution limit reached. Your missed punch was sent to your manager for regularisation.');
                     switchTab('submitted');
                   } else {
-                    setSubmissionNotice(null);
+                    setSubmissionNotice('Attendance request submitted.');
                     switchTab('submitted');
                   }
-                  load();
+                  void load();
                 }}
               />
             ))}
@@ -543,7 +568,9 @@ export default function MyAttendanceExceptions() {
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
             <Inbox className="h-6 w-6" />
           </div>
-          <p className="text-[var(--text-primary)] text-sm font-bold">No submitted requests</p>
+          <p className="text-[var(--text-primary)] text-sm font-bold">
+            {loading ? 'Checking submitted requests…' : 'No submitted requests'}
+          </p>
           <p className="text-[var(--text-muted)] text-xs">
             Requests you submit for regularisations or half-days will stay tracked here until approved or regularised.
           </p>
