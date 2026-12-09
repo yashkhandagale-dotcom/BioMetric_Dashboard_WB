@@ -276,8 +276,10 @@ export async function saveRecords(
 // and keeps reassignments reflected immediately without invalidating this
 // cache.
 const monthRecordsCache = new Map<string, Record<string, unknown>[]>();
+let attendanceCacheRevision = 0;
 
-function invalidateMonthRecordsCache(monthKey?: string) {
+export function invalidateMonthRecordsCache(monthKey?: string) {
+  attendanceCacheRevision++;
   if (monthKey) monthRecordsCache.delete(monthKey);
   else monthRecordsCache.clear();
 }
@@ -384,6 +386,7 @@ async function withRegularisedAttendance(
 export async function getRecords(monthKey: string): Promise<AttendanceRecord[]> {
   let data = monthRecordsCache.get(monthKey);
   if (!data) {
+    const revision = attendanceCacheRevision;
     const supabase = createClient();
     data = await selectAllRows<Record<string, unknown>>((from, to) =>
       supabase
@@ -392,7 +395,7 @@ export async function getRecords(monthKey: string): Promise<AttendanceRecord[]> 
         .eq('month_key', monthKey)
         .range(from, to)
     );
-    monthRecordsCache.set(monthKey, data);
+    if (revision === attendanceCacheRevision) monthRecordsCache.set(monthKey, data);
   }
   const records = data.map(fromDbRow);
   // Overlay any HR-made department reassignments / deletions — non-destructive,

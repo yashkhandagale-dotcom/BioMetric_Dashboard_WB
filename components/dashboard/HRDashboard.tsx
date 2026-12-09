@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -27,6 +27,7 @@ import { getThresholds, saveThresholds, DEFAULT_THRESHOLDS } from '@/lib/setting
 import { getAllLeaveRecords, lookupLeavesForItems } from '@/lib/leaveTrackerRead';
 import { getAllKnownDepartments, loadEmployeeDirectory, useEmployeeDirectorySync } from '@/lib/employeeStore';
 import { buildLeaveMap, isAbsent, targetShiftMinutes } from '@/lib/useDashboardData';
+import { getPayableDaysRevision, subscribeToPayableDays } from '@/lib/payableDaysRevision';
 import { parseCSVHeaders, parseCSVWithMapping, analyzeCSVDateRange, type CSVDateRangeAnalysis } from '@/lib/parseCSV';
 import { validateFile } from '@/lib/validateFile';
 import { useDashboardData } from '@/lib/useDashboardData';
@@ -138,6 +139,7 @@ export default function HRDashboard() {
   // already correct — this effect just needs to trigger a re-fetch whenever
   // the directory changes (initial load, or any reassignment/delete/restore).
   const directoryVersion = useEmployeeDirectorySync();
+  const attendanceRevision = useSyncExternalStore(subscribeToPayableDays, getPayableDaysRevision, () => 0);
 
   useEffect(() => {
     loadEmployeeDirectory().then((result) => {
@@ -165,6 +167,17 @@ export default function HRDashboard() {
       ]);
       if (cancelled) return;
       setHolidays(h);
+      setUploadedMonths(months);
+      const month = selectedMonthKey.split('_')[1];
+      const sameMonth = months.filter(m => m.month === month && m.year === year);
+      const officeRecords = await Promise.all(sameMonth.map(async m => ({
+        key: m.key,
+        records: await getRecords(m.key),
+      })));
+      if (cancelled) return;
+      setAllRecords(officeRecords.find(m => m.key === selectedMonthKey)?.records ?? []);
+      const officeRecs = officeRecords.flatMap(m => m.records);
+      setAllOfficeRecords(officeRecs);
       let l: LeaveRecord[] = [];
       try {
         const monthKeysToFetch = months.length > 0 ? months.map((m) => m.key) : [selectedMonthKey];
@@ -176,11 +189,7 @@ export default function HRDashboard() {
           showToast('error', `Could not load leave data from the Leave Tracker: ${err instanceof Error ? err.message : 'Unknown error'}`);
         }
       }
-      const month = selectedMonthKey.split('_')[1];
-      const sameMonth = months.filter(m => m.month === month && m.year === year);
-      const officeRecs = (await Promise.all(sameMonth.map(m => getRecords(m.key)))).flat();
       if (cancelled) return;
-      setAllOfficeRecords(officeRecs);
 
       // Fallback: some absent days may be marked in the Leave Tracker under
       // statuses not included in the monthly read. For any absent day that
@@ -210,7 +219,7 @@ export default function HRDashboard() {
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMonthKey]);
+  }, [selectedMonthKey, attendanceRevision]);
 
   const needsAllMonths = Boolean(dateFrom || dateTo);
   const rangeMonths = useMemo(() => uploadedMonths.filter((month) => {
@@ -248,7 +257,7 @@ export default function HRDashboard() {
     }
     void loadRange();
     return () => { cancelled = true; };
-  }, [needsAllMonths, rangeMonths, rangeKey]);
+  }, [needsAllMonths, rangeMonths, rangeKey, attendanceRevision]);
 
   useEffect(() => {
     function handler(e: Event) {
@@ -1189,7 +1198,7 @@ export default function HRDashboard() {
       </div>
 
       <EmployeePanel
-        employee={selectedEmp}
+        employee={selectedEmp && (employeeSummaries.find(emp => emp.employeeCode === selectedEmp.employeeCode) ?? null)}
         onClose={() => setSelectedEmp(null)}
         leaveReadOnly
         holidays={holidays}

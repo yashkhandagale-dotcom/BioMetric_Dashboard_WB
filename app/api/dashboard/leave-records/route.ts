@@ -3,6 +3,7 @@ import { createClient as createDashboardClient } from '@/lib/supabase/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { mapTrackerLeaveType, TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
 import { LeaveRecord } from '@/lib/types';
+import { selectAllRows } from '@/lib/attendanceExceptions';
 
 // Deliberately NOT under /api/leave/* — routes there are treated by
 // middleware.ts as belonging to the Leave Tracker's own app (its own
@@ -100,13 +101,15 @@ export async function GET(req: NextRequest) {
   const rangeStart = bounds.reduce((min, b) => (b.start < min ? b.start : min), bounds[0].start);
   const rangeEnd = bounds.reduce((max, b) => (b.end > max ? b.end : max), bounds[0].end);
 
-  const { data, error } = await leaveService
+  const { data, error } = await selectAllRows<TrackerLeaveRow>((from, to) => leaveService
     .from('leave_requests')
     .select('id, start_date, end_date, is_half_day, reason, applied_on, leave_types(code), employees!leave_requests_employee_id_fkey!inner(employee_code, office)')
     .in('status', ['approved', 'auto_lwp'])
     .lte('start_date', rangeEnd)
     .gte('end_date', rangeStart)
-    .returns<TrackerLeaveRow[]>();
+    .order('id')
+    .range(from, to)
+    .returns<TrackerLeaveRow[]>());
 
   if (error) {
     return NextResponse.json(

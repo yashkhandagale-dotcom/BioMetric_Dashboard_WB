@@ -530,7 +530,7 @@ export function useDashboardData(
           if (effectiveLeaveType === 'planned') emp.plannedLeaveCount++;
           else if (effectiveLeaveType === 'casual') emp.casualLeaveCount++;
           else if (effectiveLeaveType === 'sick') emp.sickLeaveCount++;
-          else if (effectiveLeaveType === 'lwp') { emp.lwpCount++; emp.unmarkedAbsentDays = (emp.unmarkedAbsentDays || 0) + 1; }
+          else if (effectiveLeaveType === 'lwp') emp.lwpCount++;
           emp.absentDays++; // Employee is on leave for this day
         } else if (effectiveLeaveType === 'half_day') {
           emp.halfDayCount++;

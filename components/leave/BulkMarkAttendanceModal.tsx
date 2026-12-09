@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckSquare, Square, Users, Building2, Briefcase, Calendar, Clock, AlertCircle, CheckCircle2, X, RefreshCcw } from 'lucide-react';
 import { DATE_INPUT_MIN, DATE_INPUT_MAX, sanitizeDateString } from '@/lib/dateFormat';
+import { invalidateMonthRecordsCache } from '@/lib/storage';
+import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 type EmployeeOption = {
   id: string;
@@ -201,6 +203,10 @@ export default function BulkMarkAttendanceModal({ onClose }: { onClose: () => vo
       if (!res.ok) {
         setError(data.error || `Something went wrong (${res.status}).`);
         return;
+      }
+      if (data.written > 0) {
+        invalidateMonthRecordsCache();
+        invalidatePayableDays();
       }
       setResult(data);
     } catch {
