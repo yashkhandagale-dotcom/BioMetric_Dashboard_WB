@@ -147,6 +147,7 @@ function NavLink({ item, pathname, collapsed, pendingApprovalsCountPromise }: { 
   return (
     <Link
       href={item.href}
+      prefetch={item.href === '/leave/team-calendar' || item.href === '/leave/attendance' ? true : undefined}
       aria-current={active ? 'page' : undefined}
       title={collapsed ? item.label : undefined}
       className={`relative flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-sm font-medium transition-all duration-150 ${

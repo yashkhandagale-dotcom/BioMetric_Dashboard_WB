@@ -2,7 +2,13 @@ import { CalendarClock } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import MyAttendanceExceptions from '@/components/leave/MyAttendanceExceptions';
 
-export default function LeaveAttendancePage() {
+import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
+import { redirect } from 'next/navigation';
+
+export default async function LeaveAttendancePage() {
+  const employee = await getCurrentEmployee();
+  if (!employee) redirect('/leave/login');
+
   return (
     <div className="w-full max-w-5xl space-y-5">
       <LeavePageHeader
@@ -10,7 +16,7 @@ export default function LeaveAttendancePage() {
         description="Review missing or incomplete attendance and track your requests."
       />
 
-      <MyAttendanceExceptions />
+      <MyAttendanceExceptions key={employee.id} employeeId={employee.id} />
 
       <details className="rounded-xl border border-[var(--border)] px-4 py-3 text-sm text-[var(--text-muted)]">
         <summary className="cursor-pointer font-medium text-[var(--text-primary)]">

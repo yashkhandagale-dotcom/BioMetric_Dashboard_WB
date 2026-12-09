@@ -757,22 +757,35 @@ function Dropdown({
 
 /* ---------- page ---------- */
 
-export default function MyAttendanceExceptions() {
+let lastAttendanceResult: {
+  employeeId: string;
+  exceptions: UnmarkedException[];
+  bulkGroups: string[][];
+  submittedRequests: SubmittedAttendanceRequest[];
+} | undefined;
+
+export default function MyAttendanceExceptions({ employeeId }: { employeeId: string }) {
+  const [initialResult] = useState(() =>
+    lastAttendanceResult?.employeeId === employeeId ? lastAttendanceResult : undefined,
+  );
   const [activeTab, setActiveTab] = useState<'needs_action' | 'submitted'>('needs_action');
-  const [rows, setRows] = useState<UnmarkedException[]>([]);
-  const [bulkGroups, setBulkGroups] = useState<string[][]>([]);
-  const [submittedRequests, setSubmittedRequests] = useState<SubmittedAttendanceRequest[]>([]);
+  const [rows, setRows] = useState<UnmarkedException[]>(initialResult?.exceptions ?? []);
+  const [bulkGroups, setBulkGroups] = useState<string[][]>(initialResult?.bulkGroups ?? []);
+  const [submittedRequests, setSubmittedRequests] = useState<SubmittedAttendanceRequest[]>(initialResult?.submittedRequests ?? []);
   const [month, setMonth] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(Boolean(initialResult));
   const [loadError, setLoadError] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (invalidate = true) => {
+    if (invalidate && lastAttendanceResult?.employeeId === employeeId) {
+      lastAttendanceResult = undefined;
+    }
     requestRef.current?.abort();
     const request = new AbortController();
     requestRef.current = request;
@@ -783,19 +796,26 @@ export default function MyAttendanceExceptions() {
       if (!res.ok) throw new Error('Attendance request failed');
       const body = await res.json();
       if (request.signal.aborted) return;
-      setRows(body.exceptions ?? []);
-      setBulkGroups(body.bulkGroups ?? []);
-      setSubmittedRequests(body.submittedRequests ?? []);
+      const result = {
+        employeeId,
+        exceptions: body.exceptions ?? [],
+        bulkGroups: body.bulkGroups ?? [],
+        submittedRequests: body.submittedRequests ?? [],
+      };
+      lastAttendanceResult = result;
+      setRows(result.exceptions);
+      setBulkGroups(result.bulkGroups);
+      setSubmittedRequests(result.submittedRequests);
       setLoaded(true);
     } catch {
       if (!request.signal.aborted) setLoadError(true);
     } finally {
       if (!request.signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [employeeId]);
 
   useEffect(() => {
-    void load();
+    void load(false);
     return () => requestRef.current?.abort();
   }, [load]);
 
