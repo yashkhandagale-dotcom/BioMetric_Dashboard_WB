@@ -1,12 +1,13 @@
+import { Suspense } from 'react';
+import { LeaveCardsSkeleton, LeaveTableSkeleton } from '@/components/leave/LeavePageSkeleton';
 import { redirect } from 'next/navigation';
 import { addMonths } from '@/lib/leavePolicy';
 import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
 import { Info } from 'lucide-react';
-import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
+import { getCurrentEmployee, type CurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getEmployeeBalanceBreakdown } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { selectAllRows } from '@/lib/attendanceExceptions';
-import MeNavbar from '@/components/leave/MeNavbar';
 import PersonalAttendanceReport from '@/components/leave/PersonalAttendanceReport';
 import LeaveBalanceCards from '@/components/leave/LeaveBalanceCards';
 import LeaveHistoryTable, { LeaveHistoryRow } from '@/components/leave/LeaveHistoryTable';
@@ -43,17 +44,10 @@ type HistoryRow = {
 // (pending/approved/rejected/cancelled/auto_lwp) are included; there's
 // no server-side status filter, LeaveHistoryTable renders whatever it's
 // given and the Status column already color-codes each one.
-export default async function LeaveMeHome() {
-  const employee = await getCurrentEmployee();
-  if (!employee) {
-    redirect('/leave/login');
-  }
+type LeaveClient = Awaited<ReturnType<typeof createLeaveClient>>;
 
-  const supabase = await createLeaveClient();
-
-  const [{ rows: balances }, { data: historyRaw }, { config }] = await Promise.all([
-    getEmployeeBalanceBreakdown(supabase, employee.id),
-    selectAllRows<HistoryRow>((from, to) =>
+async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient; employeeId: string }) {
+  const { data: historyRaw } = await selectAllRows<HistoryRow>((from, to) =>
       supabase
         .from('leave_requests')
         .select(
@@ -65,20 +59,11 @@ export default async function LeaveMeHome() {
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
         `
         )
-        .eq('employee_id', employee.id)
+        .eq('employee_id', employeeId)
         .order('start_date', { ascending: false })
         .range(from, to)
         .returns<HistoryRow[]>()
-    ),
-    getLeavePolicyConfig(supabase),
-  ]);
-  const unlock = employee.date_of_joining
-    ? addMonths(employee.date_of_joining, employee.probation_months ?? config.probationUnlockMonths)
-    : null;
-  const paidLeaveLock = employee.role === 'employee' && !employee.date_of_joining
-    ? 'Paid leave is locked until HR confirms your joining details.'
-    : unlock && unlock > new Date() ? 'Paid leave unlocks on ' + unlock.toISOString().slice(0, 10) + '.' : null;
-
+    );
   const history: LeaveHistoryRow[] = (historyRaw ?? [])
     .filter((r) => r.employees && r.leave_types)
     .map((r) => ({
@@ -103,6 +88,47 @@ export default async function LeaveMeHome() {
       correctionReason: r.correction_reason,
       balanceAllocation: r.balance_allocation,
     }));
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-bold text-[var(--text-primary)] tracking-tight">My Leave History</h2>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">{history.length} record{history.length !== 1 ? 's' : ''} found</p>
+        </div>
+      </div>
+      <LeaveHistoryTable rows={history} showActions />
+    </div>
+  );
+}
+
+async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
+  const [{ rows: balances }, { config }] = await Promise.all([
+    getEmployeeBalanceBreakdown(supabase, employee.id),
+    getLeavePolicyConfig(supabase),
+  ]);
+  const unlock = employee.date_of_joining
+    ? addMonths(employee.date_of_joining, employee.probation_months ?? config.probationUnlockMonths)
+    : null;
+  const paidLeaveLock = employee.role === 'employee' && !employee.date_of_joining
+    ? 'Paid leave is locked until HR confirms your joining details.'
+    : unlock && unlock > new Date() ? 'Paid leave unlocks on ' + unlock.toISOString().slice(0, 10) + '.' : null;
+
+  return (
+    <>
+      {paidLeaveLock && <p className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">{paidLeaveLock}</p>}
+      <LeaveBalanceCards balances={paidLeaveLock ? balances.filter((balance) => balance.code === 'LWP') : balances} />
+    </>
+  );
+}
+
+export default async function LeaveMeHome() {
+  const employee = await getCurrentEmployee();
+  if (!employee) {
+    redirect('/leave/login');
+  }
+
+  const supabase = await createLeaveClient();
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -164,23 +190,17 @@ export default async function LeaveMeHome() {
           <PersonalAttendanceReport />
         </div>
         <div>
-          {paidLeaveLock && <p className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">{paidLeaveLock}</p>}
-          <LeaveBalanceCards balances={paidLeaveLock ? balances.filter((balance) => balance.code === 'LWP') : balances} />
+          <Suspense fallback={<LeaveCardsSkeleton count={4} cols="grid-cols-2" />}>
+            <MyLeaveBalances supabase={supabase} employee={employee} />
+          </Suspense>
         </div>
       </div>
 
       <WfhPanel />
 
-      {/* ── Leave History ────────────────────────────────────────────── */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-[var(--text-primary)] tracking-tight">My Leave History</h2>
-            <p className="text-xs text-[var(--text-muted)] mt-0.5">{history.length} record{history.length !== 1 ? 's' : ''} found</p>
-          </div>
-        </div>
-        <LeaveHistoryTable rows={history} showActions />
-      </div>
+      <Suspense fallback={<LeaveTableSkeleton rows={4} cols={6} />}>
+        <MyLeaveHistory supabase={supabase} employeeId={employee.id} />
+      </Suspense>
     </div>
   );
 }
