@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { addMonths } from '@/lib/leavePolicy';
@@ -75,7 +76,7 @@ export async function GET(req: NextRequest) {
       .eq('is_lwp_override', true);
     if (employeeIdFilter) lwpQuery = lwpQuery.eq('employee_id', employeeIdFilter);
     const { data: lwpRows, error: lwpError } = await lwpQuery;
-    if (lwpError) return NextResponse.json({ error: lwpError.message }, { status: 400 });
+    if (lwpError) return NextResponse.json({ error: reportPublicError(lwpError, "app/api/leave/violations") }, { status: 400 });
 
     for (const r of lwpRows ?? []) {
       const emp = (r as any).employees;
@@ -107,7 +108,7 @@ export async function GET(req: NextRequest) {
       .select('id, requires_certificate_after_days')
       .eq('code', 'SL')
       .single();
-    if (slTypeError) return NextResponse.json({ error: slTypeError.message }, { status: 400 });
+    if (slTypeError) return NextResponse.json({ error: reportPublicError(slTypeError, "app/api/leave/violations") }, { status: 400 });
 
     if (slType.requires_certificate_after_days != null) {
       let certQuery = supabase
@@ -125,7 +126,7 @@ export async function GET(req: NextRequest) {
         .gt('total_days', slType.requires_certificate_after_days);
       if (employeeIdFilter) certQuery = certQuery.eq('employee_id', employeeIdFilter);
       const { data: certRows, error: certError } = await certQuery;
-      if (certError) return NextResponse.json({ error: certError.message }, { status: 400 });
+      if (certError) return NextResponse.json({ error: reportPublicError(certError, "app/api/leave/violations") }, { status: 400 });
 
       for (const r of certRows ?? []) {
         const emp = (r as any).employees;
@@ -176,7 +177,7 @@ export async function GET(req: NextRequest) {
       .eq('status', 'approved');
     if (employeeIdFilter) plQuery = plQuery.eq('employee_id', employeeIdFilter);
     const { data: plCandidateRows, error: plError } = await plQuery;
-    if (plError) return NextResponse.json({ error: plError.message }, { status: 400 });
+    if (plError) return NextResponse.json({ error: reportPublicError(plError, "app/api/leave/violations") }, { status: 400 });
 
     for (const r of plCandidateRows ?? []) {
       const emp = (r as any).employees as EmployeeRow | null;
@@ -222,7 +223,7 @@ export async function GET(req: NextRequest) {
       .lt('closing_balance', 0);
     if (employeeIdFilter) balQuery = balQuery.eq('employee_id', employeeIdFilter);
     const { data: balRows, error: balError } = await balQuery;
-    if (balError) return NextResponse.json({ error: balError.message }, { status: 400 });
+    if (balError) return NextResponse.json({ error: reportPublicError(balError, "app/api/leave/violations") }, { status: 400 });
 
     for (const r of balRows ?? []) {
       const emp = (r as any).employees;
@@ -270,7 +271,7 @@ export async function GET(req: NextRequest) {
       .eq('status', 'approved');
     if (employeeIdFilter) halfDayLeaveQuery = halfDayLeaveQuery.eq('employee_id', employeeIdFilter);
     const { data: halfDayRows, error: halfDayError } = await halfDayLeaveQuery;
-    if (halfDayError) return NextResponse.json({ error: halfDayError.message }, { status: 400 });
+    if (halfDayError) return NextResponse.json({ error: reportPublicError(halfDayError, "app/api/leave/violations") }, { status: 400 });
 
     for (const r of halfDayRows ?? []) {
       const emp = (r as any).employees;
@@ -308,7 +309,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ violations });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Failed to compute violations: ${message}` }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Failed to compute violations: ${message}`, "app/api/leave/violations") }, { status: 500 });
   }
 }
 
@@ -350,7 +351,7 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/violations") }, { status: 400 });
   }
   if (!updated) {
     return NextResponse.json({ error: 'Leave request not found' }, { status: 404 });

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
 
   const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
   if (updateError) {
-    return NextResponse.json({ error: updateError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(updateError, "app/api/leave/me/password") }, { status: 400 });
   }
 
   const { error: clearFlagError } = await supabase
@@ -59,7 +60,8 @@ export async function POST(req: NextRequest) {
   if (clearFlagError) {
     // Password itself is already changed successfully — this is a
     // secondary bookkeeping write, don't fail the request over it.
-    return NextResponse.json({ message: 'Password changed.', warning: clearFlagError.message });
+    reportPublicError(clearFlagError, 'clear password-change requirement');
+    return NextResponse.json({ message: 'Password changed.', warning: 'Your password changed, but your account status could not be updated. Contact HR if the prompt reappears.' });
   }
 
   return NextResponse.json({ message: 'Password changed.' });

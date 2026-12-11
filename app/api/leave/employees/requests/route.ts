@@ -1,3 +1,4 @@
+import { reportPublicError, publicResult } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
       endDate: end_date,
       isHalfDay: !!is_half_day,
     });
-    return NextResponse.json(result, { status: result.error ? 400 : 200 });
+    return NextResponse.json(publicResult(result, "app/api/leave/employees/requests"), { status: result.error ? 400 : 200 });
   }
   if (is_half_day && half_day_session !== 'AM' && half_day_session !== 'PM') {
     return NextResponse.json({ error: 'half_day_session (AM or PM) is required when is_half_day is true' }, { status: 400 });
@@ -108,11 +109,12 @@ export async function POST(req: NextRequest) {
     // shape it always had.
     if (result.violation.type === 'debit_failed') {
       return NextResponse.json(
-        { error: result.violation.reason, policy_notes: result.policyNotes },
+        { error: reportPublicError(result.violation.reason, "app/api/leave/employees/requests"), policy_notes: result.policyNotes },
         { status: 400 }
       );
     }
-    return NextResponse.json({ error: result.violation.reason }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(result.violation.reason, "app/api/leave/employees/requests") },
+      { status: result.violation.type === 'duplicate_leave' ? 409 : 400 });
   }
 
   // No write-through sync step: the main attendance dashboard now reads

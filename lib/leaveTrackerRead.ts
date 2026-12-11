@@ -1,5 +1,20 @@
 import { LeaveRecord, WorkforceEvent } from './types';
 
+async function readTrackerResponse<T>(response: Response, fallback: string): Promise<T> {
+  if (response.status === 401 || (response.redirected && /\/login(?:[/?]|$)/.test(response.url))) {
+    throw new Error('Your session expired. Sign in again.');
+  }
+  const text = await response.text();
+  let body: T & { error?: string };
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(fallback);
+  }
+  if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : fallback);
+  return body;
+}
+
 /**
  * Live-reads leave data for the given monthKeys (`${year}_${month}_${officeCode}`)
  * from the Leave Tracker, via the main dashboard's own server route
@@ -16,32 +31,8 @@ import { LeaveRecord, WorkforceEvent } from './types';
 export async function getAllLeaveRecords(monthKeys: string[]): Promise<LeaveRecord[]> {
   if (monthKeys.length === 0) return [];
   const res = await fetch(`/api/dashboard/leave-records?monthKeys=${encodeURIComponent(monthKeys.join(','))}`);
-  const text = await res.text();
-
-  // If the server returned 404, return a clear error immediately rather
-  // than attempting to parse the body as JSON (often HTML). This helps
-  // debugging when a route is missing or not registered by Next.
-  if (res.status === 404) {
-    const excerpt = (text || '').slice(0, 200).replace(/\n/g, ' ');
-    throw new Error(`Leave records route not found (404). Response excerpt: ${excerpt}`);
-  }
-
-  let body: any = {};
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch (err) {
-      // Non-JSON response (for example an auth redirect that returned HTML).
-      // Surface a short excerpt to help debugging rather than crashing with
-      // "Unexpected token '<'" from JSON.parse.
-      const excerpt = text.slice(0, 200).replace(/\n/g, ' ');
-      throw new Error(`Unexpected non-JSON response from leave-records route (status ${res.status}): ${excerpt}`);
-    }
-  }
-  if (!res.ok) {
-    throw new Error(body.error || `Failed to load leave data (${res.status})`);
-  }
-  return (body.records ?? []) as LeaveRecord[];
+  const body = await readTrackerResponse<{ records?: LeaveRecord[] }>(res, 'Could not load leave records. Please try again.');
+  return body.records ?? [];
 }
 
 export async function getLeaveRecords(monthKey: string): Promise<LeaveRecord[]> {
@@ -59,26 +50,8 @@ export async function getLeaveRecords(monthKey: string): Promise<LeaveRecord[]> 
 export async function getAllWorkforceEvents(monthKeys: string[]): Promise<WorkforceEvent[]> {
   if (monthKeys.length === 0) return [];
   const res = await fetch(`/api/dashboard/workforce-events?monthKeys=${encodeURIComponent(monthKeys.join(','))}`);
-  const text = await res.text();
-
-  if (res.status === 404) {
-    const excerpt = (text || '').slice(0, 200).replace(/\n/g, ' ');
-    throw new Error(`Workforce events route not found (404). Response excerpt: ${excerpt}`);
-  }
-
-  let body: any = {};
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch (err) {
-      const excerpt = text.slice(0, 200).replace(/\n/g, ' ');
-      throw new Error(`Unexpected non-JSON response from workforce-events route (status ${res.status}): ${excerpt}`);
-    }
-  }
-  if (!res.ok) {
-    throw new Error(body.error || `Failed to load workforce events (${res.status})`);
-  }
-  return (body.events ?? []) as WorkforceEvent[];
+  const body = await readTrackerResponse<{ events?: WorkforceEvent[] }>(res, 'Could not load workforce events. Please try again.');
+  return body.events ?? [];
 }
 
 export async function getWorkforceEvents(monthKey: string): Promise<WorkforceEvent[]> {
@@ -99,18 +72,6 @@ export async function lookupLeavesForItems(items: { employeeCode: string; date: 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ items }),
   });
-  const text = await res.text();
-  if (res.status === 404) {
-    const excerpt = (text || '').slice(0, 200).replace(/\n/g, ' ');
-    throw new Error(`Leave lookup route not found (404). Response excerpt: ${excerpt}`);
-  }
-  let body: any = {};
-  if (text) {
-    try { body = JSON.parse(text); } catch (err) {
-      const excerpt = text.slice(0, 200).replace(/\n/g, ' ');
-      throw new Error(`Unexpected non-JSON response from leave-lookup-batch (status ${res.status}): ${excerpt}`);
-    }
-  }
-  if (!res.ok) throw new Error(body.error || `Failed to load leave lookup (${res.status})`);
-  return (body.records ?? []) as LeaveRecord[];
+  const body = await readTrackerResponse<{ records?: LeaveRecord[] }>(res, 'Could not check leave for the selected dates.');
+  return body.records ?? [];
 }

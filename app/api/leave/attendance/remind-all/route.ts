@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
       key: t.key,
       sent: outcome.ok,
       reminderCount: outcome.reminderCount,
-      error: outcome.error,
+      error: outcome.error ? reportPublicError(outcome.error, 'bulk attendance reminders', 'Could not send this reminder.') : undefined,
       nextAllowedAt: outcome.nextAllowedAt,
     });
   }
@@ -64,3 +64,4 @@ export async function POST(req: NextRequest) {
   const sentCount = results.filter((r) => r.sent).length;
   return NextResponse.json({ results, sentCount, skippedCount: results.length - sentCount });
 }
+import { reportPublicError } from '@/lib/serverErrors';

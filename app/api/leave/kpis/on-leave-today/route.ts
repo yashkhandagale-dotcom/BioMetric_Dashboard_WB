@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getEmployeesOnLeaveToday } from '@/lib/leaveSupabase/onLeaveToday';
@@ -31,7 +32,7 @@ export async function GET() {
   // hr / hr_super_admin: employeeIds stays undefined -> org-wide.
 
   const { rows, error } = await getEmployeesOnLeaveToday(supabase, undefined, employeeIds);
-  if (error) return NextResponse.json({ error }, { status: 500 });
+  if (error) return NextResponse.json({ error: error == null ? error : reportPublicError(error, "app/api/leave/kpis/on-leave-today") }, { status: 500 });
 
   return NextResponse.json({ count: rows.length, employees: rows });
 }

@@ -1,8 +1,10 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getLwpDaysForEmployees } from '@/lib/leaveSupabase/lwpDayCount';
+import { getSavedFnFPayrollDays } from '@/lib/leaveSupabase/fnfCalculator';
 import { getAttendanceExceptionsRange } from '@/lib/attendanceExceptions';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
@@ -132,24 +134,24 @@ async function handleReport(req: NextRequest) {
     .order('full_name', { ascending: true });
 
   if (empErr) {
-    return NextResponse.json({ error: empErr.message }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(empErr, "app/api/leave/admin/reports/payable-days") }, { status: 500 });
   }
 
   // 2. Query F&F calculations for exited employees to obtain exact settlement payable days
-  const fnfMap = new Map<string, { last_working_day: string; payable_days: number }>();
-  const { data: fnfRows } = await supabase
+  const fnfMap = new Map<string, Parameters<typeof getSavedFnFPayrollDays>[0]>();
+  const { data: fnfRows, error: fnfError } = await supabase
     .from('fnf_calculations')
-    .select('employee_id, last_working_day, payable_days')
+    .select('employee_id, last_working_day, payable_days, calculation_detail')
     .gte('last_working_day', lwpWindowStart)
-    .lte('last_working_day', monthEndISO);
+    .lte('last_working_day', monthEndISO)
+    .order('calculated_at', { ascending: false })
+    .order('id', { ascending: false });
 
+  if (fnfError) {
+    return NextResponse.json({ error: reportPublicError(fnfError, 'load Full & Final payroll calculations') }, { status: 500 });
+  }
   for (const r of fnfRows ?? []) {
-    if (r.employee_id) {
-      fnfMap.set(r.employee_id, {
-        last_working_day: r.last_working_day,
-        payable_days: r.payable_days,
-      });
-    }
+    if (r.employee_id && !fnfMap.has(r.employee_id)) fnfMap.set(r.employee_id, r);
   }
 
   // 3. Filter and categorize employees (Onboard, Notice, FF Exited)
@@ -205,7 +207,7 @@ async function handleReport(req: NextRequest) {
   );
 
   if (lwpErr) {
-    return NextResponse.json({ error: lwpErr }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(lwpErr, "app/api/leave/admin/reports/payable-days") }, { status: 500 });
   }
 
   // 4b. Detect unmarked/unapplied absences directly from biometric attendance exceptions in [lwpWindowStart, lwpWindowEnd]
@@ -221,7 +223,7 @@ async function handleReport(req: NextRequest) {
   });
   const priorCarry = new Map<string, number>();
   try {
-    const options = { includePendingRegularisations: true };
+    const options = { includePendingRegularisations: true, payrollAbsenceCoverage: true };
     const priorIds = priorJoiners.filter(({ id }) => joiningDates.get(id)! <= previousWindowEnd).map(({ id }) => id);
     const [{ absentees }, previousAbsences, previousLwp] = await Promise.all([
       getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd, options),
@@ -231,11 +233,11 @@ async function handleReport(req: NextRequest) {
     if (previousLwp?.error) throw new Error(previousLwp.error);
     for (const a of absentees ?? []) {
       const current = unmarkedAbsentCountMap.get(a.employeeId) ?? 0;
-      unmarkedAbsentCountMap.set(a.employeeId, current + 1);
+      unmarkedAbsentCountMap.set(a.employeeId, current + (a.dayCount ?? 1));
     }
     const priorAbsenceCounts = new Map<string, number>();
     for (const absence of previousAbsences?.absentees ?? []) {
-      priorAbsenceCounts.set(absence.employeeId, (priorAbsenceCounts.get(absence.employeeId) ?? 0) + 1);
+      priorAbsenceCounts.set(absence.employeeId, (priorAbsenceCounts.get(absence.employeeId) ?? 0) + (absence.dayCount ?? 1));
     }
     for (const { id, grossDays } of priorJoiners) {
       priorCarry.set(id, netPayDays(grossDays, (previousLwp?.countMap.get(id) ?? 0) + (priorAbsenceCounts.get(id) ?? 0)));
@@ -264,11 +266,11 @@ async function handleReport(req: NextRequest) {
   const resultRows = eligibleEmployees.map(({ emp, category }) => {
     let employeeGrossDays = STANDARD_MONTH_BASE;
     let note = '';
-    const lwpDays = lwpCountMap.get(emp.id) ?? 0;
-    const unmarkedAbsentDays = unmarkedAbsentCountMap.get(emp.id) ?? 0;
+    let lwpDays = lwpCountMap.get(emp.id) ?? 0;
+    let unmarkedAbsentDays = unmarkedAbsentCountMap.get(emp.id) ?? 0;
     const balances = balanceMap.get(emp.id) ?? { SL: 0, CL: 0, PL: 0 };
     const paidBalanceAvailable = Number((balances.SL + balances.CL + balances.PL).toFixed(2));
-    const totalDeductedDays = lwpDays + unmarkedAbsentDays;
+    let totalDeductedDays = lwpDays + unmarkedAbsentDays;
     const joining = getJoiningMonthPay(emp.date_of_joining, monthEndISO, STANDARD_MONTH_BASE);
     let payableDays = 0;
 
@@ -276,8 +278,12 @@ async function handleReport(req: NextRequest) {
       ffExitedCount++;
       const fnf = fnfMap.get(emp.id);
       if (fnf) {
-        payableDays = fnf.payable_days;
-        employeeGrossDays = Math.min(parseInt(fnf.last_working_day.slice(8, 10), 10) || STANDARD_MONTH_BASE, STANDARD_MONTH_BASE);
+        const saved = getSavedFnFPayrollDays(fnf, STANDARD_MONTH_BASE);
+        payableDays = saved.payableDays;
+        employeeGrossDays = saved.grossDays;
+        lwpDays = saved.lwpDays;
+        unmarkedAbsentDays = saved.unmarkedAbsentDays;
+        totalDeductedDays = saved.deductedDays;
         note = `F&F Settlement: LWD ${fnf.last_working_day}, ${payableDays} payable days (pre-computed).`;
       } else {
         const exitDay = emp.date_of_exit ? parseInt(emp.date_of_exit.slice(8, 10), 10) : STANDARD_MONTH_BASE;

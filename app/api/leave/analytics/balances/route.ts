@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
 
   const parsed = parseAnalyticsFilters(req.nextUrl.searchParams);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(parsed.error, "app/api/leave/analytics/balances") }, { status: 400 });
   }
 
   const { filters } = parsed;
@@ -70,7 +71,7 @@ export async function GET(req: NextRequest) {
     );
 
     if (empErr) {
-      return NextResponse.json({ error: `Failed to load employees: ${empErr.message}` }, { status: 500 });
+      return NextResponse.json({ error: reportPublicError(`Failed to load employees: ${empErr.message}`, "app/api/leave/analytics/balances") }, { status: 500 });
     }
 
     const filteredEmployees = (allEmployees ?? []).filter((e) => {
@@ -97,7 +98,7 @@ export async function GET(req: NextRequest) {
     );
 
     if (balErr) {
-      return NextResponse.json({ error: `Failed to load balances: ${balErr.message}` }, { status: 500 });
+      return NextResponse.json({ error: reportPublicError(`Failed to load balances: ${balErr.message}`, "app/api/leave/analytics/balances") }, { status: 500 });
     }
 
     const validBalances = (balances ?? []).filter((b: any) => allowedEmpIds.has(b.employee_id));

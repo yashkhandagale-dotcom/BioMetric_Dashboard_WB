@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getFYStartYear, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
@@ -23,7 +24,7 @@ export async function POST() {
   });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/admin/seed-balances") }, { status: 400 });
   }
 
   return NextResponse.json({

@@ -167,7 +167,7 @@ export default async function LeaveAdminHome() {
 
       {(employeesError || balancesError || deptManagersError) && (
         <div className="bg-red-900/30 border border-red-500/30 text-red-700 dark:text-red-300 text-xs rounded-lg px-3 py-2">
-          {employeesError?.message || balancesError?.message || deptManagersError?.message}
+          {reportPublicError(employeesError ?? balancesError ?? deptManagersError, 'load leave administration', 'Could not load the employee leave overview. Please refresh and try again.')}
         </div>
       )}
 
@@ -180,3 +180,4 @@ export default async function LeaveAdminHome() {
     </div>
   );
 }
+import { reportPublicError } from '@/lib/serverErrors';

@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
 
     if (findError) {
-      results.push({ employee_code, email, status: 'error', detail: findError.message });
+      results.push({ employee_code, email, status: 'error', detail: reportPublicError(findError, 'bulk login employee lookup', 'Could not look up this employee.') });
       continue;
     }
     if (!employee) {
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
         status: 'error',
         detail: alreadyExists
           ? 'An Auth account for this email already exists — link it via "Link existing account" on this employee\u2019s Details tab instead.'
-          : createError.message,
+          : reportPublicError(createError, 'bulk login creation', 'Could not create this account.'),
       });
       continue;
     }
@@ -125,11 +125,12 @@ export async function POST(req: NextRequest) {
       .eq('id', employee.id);
 
     if (linkError) {
+      reportPublicError(linkError, 'link bulk login to employee');
       results.push({
         employee_code,
         email,
         status: 'error',
-        detail: `Account created (id: ${created.user.id}) but linking failed: ${linkError.message}. Link it manually via "Link existing account".`,
+        detail: 'The account was created, but it could not be linked. Use Link existing account on the employee’s Details tab.',
       });
       continue;
     }
@@ -145,3 +146,4 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ summary, results });
 }
+import { reportPublicError } from '@/lib/serverErrors';

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .maybeSingle();
 
   if (fetchError) {
-    return NextResponse.json({ error: fetchError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(fetchError, "app/api/leave/admin/employees/[id]/reset-password") }, { status: 400 });
   }
   if (!employee) {
     return NextResponse.json({ error: 'Employee not found' }, { status: 404 });
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     password: newPassword,
   });
   if (updateError) {
-    return NextResponse.json({ error: updateError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(updateError, "app/api/leave/admin/employees/[id]/reset-password") }, { status: 400 });
   }
 
   const { error: flagError } = await service
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (flagError) {
     return NextResponse.json({
       message: 'Password reset, but the "must change password" flag could not be set.',
-      warning: flagError.message,
+      warning: reportPublicError(flagError, 'set password-change requirement', 'The password was reset, but the account could not be marked to require a password change.'),
     });
   }
 

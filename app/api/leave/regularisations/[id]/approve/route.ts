@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getEffectiveApproverId } from '@/lib/leaveSupabase/organization';
@@ -27,6 +28,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   }
 
   const result = await approveEmployeeRegularisationRequest(db, id, actor.id);
-  if (result.error) return NextResponse.json({ error: result.error }, { status: 409 });
+  if (result.error) return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/regularisations/[id]/approve") }, { status: 409 });
   return NextResponse.json({ id: result.id });
 }

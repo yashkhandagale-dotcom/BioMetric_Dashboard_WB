@@ -140,7 +140,8 @@ export async function approveWfhRequest(
       // The status flip already succeeded; surface the event-write
       // problem but don't roll the approval back — an HR admin can
       // re-run this via the same route, which is idempotent (upsert).
-      return { id: requestId, error: `Approved, but could not record attendance event: ${eventError.message}` };
+      reportPublicError(eventError, 'record approved WFH attendance');
+      return { id: requestId, error: 'The WFH request was approved, but attendance could not be updated. Ask HR to review the attendance record.' };
     }
   }
 
@@ -238,3 +239,4 @@ export async function cancelWfhRequest(supabase: SupabaseClient, requestId: stri
 
   return { id: requestId, error: null };
 }
+import { reportPublicError } from '../serverErrors';

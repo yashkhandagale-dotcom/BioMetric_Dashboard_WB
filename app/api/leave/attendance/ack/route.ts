@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { ackEscalationToLwp, type EscalationTargetType } from '@/lib/leaveSupabase/attendanceEscalation';
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
 
   const service = createLeaveServiceClient();
   const result = await ackEscalationToLwp(service, targetType, targetId, actingEmployee.id);
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+  if (!result.ok) return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/attendance/ack") }, { status: 400 });
 
   return NextResponse.json({ ok: true, leaveRequestId: result.leaveRequestId });
 }

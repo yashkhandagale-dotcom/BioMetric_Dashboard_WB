@@ -31,6 +31,7 @@ type Notification = {
   leave_request_id: string | null;
   can_review: boolean;
   can_quick_approve: boolean;
+  review_url?: string;
 };
 
 const PANEL_HEIGHT = 520;
@@ -81,6 +82,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
   const [panelStyle, setPanelStyle] = useState<PanelStyle>({});
   const [tab, setTab] = useState<'unread' | 'all'>('unread');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<{ notificationId: string; message: string } | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -229,25 +231,31 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
 
   // Handle Quick Approve
   async function handleQuickApprove(requestId: string, notificationId: string) {
+    setApprovalError(null);
     setActionInProgress(requestId);
     try {
       const res = await fetch(`/api/leave/approvals/${requestId}/approve`, { method: 'POST' });
-      if (res.ok) {
-        invalidatePayableDays();
-        ackOne(notificationId);
-        router.refresh();
+      if (!res.ok) {
+        const result = await res.json().catch(() => null);
+        setApprovalError({ notificationId, message: result?.error || 'Could not approve this request. Open Review to check the details.' });
+        return;
       }
+      invalidatePayableDays();
+      ackOne(notificationId);
+      router.refresh();
+    } catch {
+      setApprovalError({ notificationId, message: 'Could not reach the server. Check your connection and try again.' });
     } finally {
       setActionInProgress(null);
     }
   }
 
   // Handle Quick Reject redirect/navigate
-  function handleReviewRequest(requestId: string, notificationId: string, type: string) {
+  function handleReviewRequest(requestId: string, notificationId: string, type: string, reviewUrl?: string) {
     ackOne(notificationId);
     setOpen(false);
     const param = type === 'leave_start_pending' ? 'leaveRequestId' : 'requestId';
-    router.push(`/leave/approvals?${param}=${encodeURIComponent(requestId)}`);
+    router.push(reviewUrl ?? `/leave/approvals?${param}=${encodeURIComponent(requestId)}`);
   }
 
   const unreadItems = items.filter((n) => !n.is_read);
@@ -406,7 +414,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleReviewRequest(n.leave_request_id!, n.id, n.type)}
+                              onClick={() => handleReviewRequest(n.leave_request_id!, n.id, n.type, n.review_url)}
                               className="inline-flex items-center gap-1 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-semibold px-3 py-1.5 rounded-xl shadow-sm transition-all"
                             >
                               <ExternalLink size={12} />
@@ -416,7 +424,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                               <button
                                 type="button"
                                 onClick={() => handleQuickApprove(n.leave_request_id!, n.id)}
-                                disabled={actionInProgress === n.leave_request_id}
+                                disabled={actionInProgress !== null}
                                 className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-xl shadow-sm transition-all disabled:opacity-50"
                                 title="Quick Approve"
                               >
@@ -440,6 +448,9 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                           </button>
                         )}
                       </div>
+                      {approvalError?.notificationId === n.id && (
+                        <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{approvalError.message}</p>
+                      )}
                     </div>
                   </div>
                 </li>

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { createRegularisation, listRegularisationsForEmployees } from '@/lib/leaveSupabase/regularisation';
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
       regularisedBy: actingEmployee.id,
     });
     if (error) {
-      return NextResponse.json({ error: `Failed for employee ${empId}: ${error}` }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(`Failed for employee ${empId}: ${error}`, "app/api/leave/regularisations") }, { status: 400 });
     }
     if (id) createdIds.push(id);
   }
@@ -99,6 +100,6 @@ export async function GET(req: NextRequest) {
   }
 
   const { rows, error } = await listRegularisationsForEmployees(sessionClient, employeeIds);
-  if (error) return NextResponse.json({ error }, { status: 500 });
+  if (error) return NextResponse.json({ error: error == null ? error : reportPublicError(error, "app/api/leave/regularisations") }, { status: 500 });
   return NextResponse.json({ regularisations: rows });
 }

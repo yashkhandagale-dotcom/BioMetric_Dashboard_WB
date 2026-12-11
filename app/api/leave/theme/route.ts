@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
@@ -55,7 +56,7 @@ export async function PUT(req: Request) {
     .eq('id', employee.id);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/theme") }, { status: 500 });
   }
 
   return NextResponse.json({ theme });

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -101,7 +102,7 @@ export async function POST(req: NextRequest) {
     .neq('employment_status', 'exited');
 
   if (empError) {
-    return NextResponse.json({ error: `Failed to fetch employees: ${empError.message}` }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(`Failed to fetch employees: ${empError.message}`, "app/api/leave/bulk-attendance") }, { status: 400 });
   }
   if (!employees || employees.length === 0) {
     return NextResponse.json({ error: 'No active employees matched the selection' }, { status: 400 });
@@ -121,7 +122,7 @@ export async function POST(req: NextRequest) {
     .in('year', years.map(String));
 
   if (chError) {
-    return NextResponse.json({ error: `Failed to fetch holidays: ${chError.message}` }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(`Failed to fetch holidays: ${chError.message}`, "app/api/leave/bulk-attendance") }, { status: 400 });
   }
 
   // Build office -> Set of holiday dates
@@ -154,7 +155,7 @@ export async function POST(req: NextRequest) {
     .returns<LeaveCoverage[]>());
 
   if (leaveError) {
-    return NextResponse.json({ error: `Failed to fetch leaves: ${leaveError.message}` }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(`Failed to fetch leaves: ${leaveError.message}`, "app/api/leave/bulk-attendance") }, { status: 400 });
   }
 
   const leavesByEmployee = new Map<string, LeaveCoverage[]>();
@@ -176,7 +177,7 @@ export async function POST(req: NextRequest) {
     .returns<ExistingPunch[]>());
 
   if (attError) {
-    return NextResponse.json({ error: `Failed to check existing attendance: ${attError.message}` }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(`Failed to check existing attendance: ${attError.message}`, "app/api/leave/bulk-attendance") }, { status: 400 });
   }
 
   const existingAttendanceMap = new Map<string, ExistingPunch>();
@@ -349,7 +350,7 @@ export async function POST(req: NextRequest) {
 
     if (monthUpsertError) {
       return NextResponse.json(
-        { error: `Failed to prepare month containers: ${monthUpsertError.message}` },
+        { error: reportPublicError(`Failed to prepare month containers: ${monthUpsertError.message}`, "app/api/leave/bulk-attendance") },
         { status: 500 }
       );
     }
@@ -366,7 +367,7 @@ export async function POST(req: NextRequest) {
 
     if (insertError) {
       return NextResponse.json(
-        { error: `Failed to save attendance records: ${insertError.message}` },
+        { error: reportPublicError(`Failed to save attendance records: ${insertError.message}`, "app/api/leave/bulk-attendance") },
         { status: 500 }
       );
     }

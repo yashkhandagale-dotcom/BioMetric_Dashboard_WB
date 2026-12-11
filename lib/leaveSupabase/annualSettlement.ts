@@ -1,5 +1,36 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { EmployeeBalances } from './getEmployeeBalances';
 import { selectAllRows } from '../attendanceExceptions';
+import { reportPublicError } from '../serverErrors';
+
+export type PostedAnnualSettlement = {
+  employee_id: string;
+  carry_forward_days: number;
+  encashment_days: number;
+  lapsed_days: number;
+  employee: { full_name: string; employee_code: string; department: string; office: string };
+};
+
+export function getAnnualSettlementReportEmployees(balances: EmployeeBalances[], posted: PostedAnnualSettlement[]) {
+  const employees = new Map<string, Omit<EmployeeBalances, 'SL' | 'CL' | 'PL' | 'LWP'> & {
+    SL: number | null; CL: number | null; PL: number | null;
+  }>(balances.map(balance => [balance.employeeId, balance]));
+  for (const settlement of posted) {
+    const { employee_id: id, employee } = settlement;
+    if (employees.has(id)) continue;
+    employees.set(id, {
+      employeeId: id,
+      name: employee.full_name,
+      code: employee.employee_code,
+      department: employee.department,
+      office: employee.office,
+      SL: null,
+      CL: null,
+      PL: null,
+    });
+  }
+  return [...employees.values()];
+}
 
 export async function settleAnnualLeave(
   service: SupabaseClient,
@@ -18,7 +49,8 @@ export async function settleAnnualLeave(
     });
     results.push({
       employeeId, success: !error, posted: data?.posted === true,
-      confirmed: Number(data?.confirmed ?? 0), review: Number(data?.review ?? 0), error: error?.message,
+      confirmed: Number(data?.confirmed ?? 0), review: Number(data?.review ?? 0),
+      error: error ? reportPublicError(error, 'annual leave settlement', 'Could not settle leave for this employee.') : undefined,
     });
   }
   return results;

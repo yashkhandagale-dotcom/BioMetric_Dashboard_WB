@@ -1,9 +1,9 @@
+import { reportPublicError, publicResult } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getIndiaLeaveFY } from '@/lib/leaveSupabase/fyHelpers';
 import { settleAnnualLeave } from '@/lib/leaveSupabase/annualSettlement';
-import { sendLeaveReminder } from '@/lib/leaveSupabase/notifyLeaveEvent';
 import { runLeaveThresholdCheck } from '@/lib/leaveSupabase/thresholdCheck';
 import { runEscalationSweep } from '@/lib/leaveSupabase/attendanceEscalation';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -18,62 +18,6 @@ async function runAnnualReset(service: SupabaseClient, asOf: Date) {
     job: 'annual-reset', oldFyStartYear, ranCount: results.filter((r) => r.posted).length,
     failureCount: results.filter((r) => !r.success).length, results,
   };
-}
-
-// Feedback item #11 — "If a leave application remains unapproved for
-// the requested date(s), trigger an automatic reminder to manager +
-// employee." Reuses sendLeaveReminder's existing 'pending_request'
-// mode (previously manager-triggered-only from the Approvals queue) —
-// this job just decides WHICH pending requests qualify and calls it,
-// once per request per day.
-//
-// "Remains unapproved for the requested date(s)" = the request's
-// start_date has arrived (today >= start_date) and it's still pending —
-// i.e. the leave is happening/has happened with no decision made,
-// which is the sharpest version of "overdue" available without a
-// separate configurable SLA-days knob. Dedup: skip a request if a
-// 'leave_reminder' notification referencing it was already created
-// today, so re-running this job the same day never double-sends.
-async function runPendingLeaveReminders(service: SupabaseClient, asOf: Date) {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(asOf);
-  const startOfToday = new Date(`${today}T00:00:00+05:30`).toISOString();
-  const fortyEightHoursAgo = new Date(asOf.getTime() - 48 * 60 * 60 * 1000).toISOString();
-
-  // Overdue if leave start date has arrived (today >= start_date) OR
-  // if the application has been pending without action for > 48 hours (HR Feedback #2).
-  const { data: pending, error } = await service
-    .from('leave_requests')
-    .select('id, start_date, applied_on')
-    .eq('status', 'pending');
-  if (error) throw new Error(error.message);
-
-  const overdueRequests = (pending ?? []).filter((req) => {
-    const isPastStart = req.start_date <= today;
-    const isPendingOver48h = req.applied_on ? new Date(req.applied_on) <= new Date(fortyEightHoursAgo) : false;
-    return isPastStart || isPendingOver48h;
-  });
-
-  const results: { requestId: string; sent: boolean; reason: string }[] = [];
-
-  for (const req of overdueRequests) {
-    const { data: alreadySentToday } = await service
-      .from('notifications')
-      .select('id')
-      .eq('leave_request_id', req.id)
-      .eq('type', 'leave_reminder')
-      .gte('created_at', startOfToday)
-      .limit(1);
-
-    if (alreadySentToday && alreadySentToday.length > 0) {
-      results.push({ requestId: req.id, sent: false, reason: 'Already reminded today' });
-      continue;
-    }
-
-    const outcome = await sendLeaveReminder(service, { mode: 'pending_request', requestId: req.id }, 'automatic');
-    results.push({ requestId: req.id, sent: outcome.ok, reason: outcome.ok ? 'Reminder sent' : outcome.error ?? 'Unknown error' });
-  }
-
-  return { job: 'pending-leave-reminders', ranCount: results.filter((r) => r.sent).length, results };
 }
 
 // Feedback item #4 — weekly per-leave-type threshold breach check (see
@@ -95,7 +39,11 @@ async function runLeaveThresholdCheckJob(service: SupabaseClient, asOf: Date) {
 // reminders were ever going out. Fixed as of this change.
 async function runAttendanceEscalationSweepJob(service: SupabaseClient) {
   const results = await runEscalationSweep(service);
-  return { job: 'attendance-escalation-sweep', sentCount: results.filter((r) => r.sent).length, results };
+  return { job: 'attendance-escalation-sweep', sentCount: results.filter((r) => r.sent).length,
+    results: results.map((row) => row.sent ? row : {
+      ...row, reason: reportPublicError(row.reason, 'attendance reminder sweep', 'A reminder was not sent for this record.'),
+    }),
+  };
 }
 
 async function runJob(job: Job) {
@@ -103,12 +51,16 @@ async function runJob(job: Job) {
   const now = new Date();
   if (job === 'annual-reset') return runAnnualReset(service, now);
   if (job === 'pending-leave-reminders') {
-    const [reminders, alerts] = await Promise.all([
-      runPendingLeaveReminders(service, now),
-      service.rpc('fn_alert_hr_for_started_pending_leave', { p_as_of: now.toISOString() }),
-    ]);
-    if (alerts.error) throw new Error(`Could not send the HR leave-start alerts: ${alerts.error.message}`);
-    return { ...reminders, hrAlertCount: alerts.data ?? 0 };
+    const args = { p_as_of: now.toISOString() };
+    const reminders = await service.rpc('fn_send_daily_pending_leave_reminders', args);
+    const alerts = await service.rpc('fn_alert_hr_for_started_pending_leave', args);
+    const corrections = await service.rpc('fn_reroute_pending_leave_corrections', args);
+    const error = reminders.error ?? alerts.error ?? corrections.error;
+    if (error) throw new Error(error.message);
+    return {
+      job, ranCount: reminders.data ?? 0, hrAlertCount: alerts.data ?? 0,
+      reroutedCorrectionCount: corrections.data ?? 0,
+    };
   }
   if (job === 'attendance-escalation-sweep') return runAttendanceEscalationSweepJob(service);
   return runLeaveThresholdCheckJob(service, now);
@@ -143,10 +95,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ job:
 
   try {
     const result = await runJob(job as Job);
-    return NextResponse.json(result);
+    return NextResponse.json(publicResult(result, "app/api/leave/admin/jobs/[job]"));
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Job "${job}" failed: ${message}` }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Job "${job}" failed: ${message}`, "app/api/leave/admin/jobs/[job]") }, { status: 500 });
   }
 }
 
@@ -178,9 +130,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ job
 
   try {
     const result = await runJob(job as Job);
-    return NextResponse.json(result);
+    return NextResponse.json(publicResult(result, "app/api/leave/admin/jobs/[job]"));
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Job "${job}" failed: ${message}` }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Job "${job}" failed: ${message}`, "app/api/leave/admin/jobs/[job]") }, { status: 500 });
   }
 }

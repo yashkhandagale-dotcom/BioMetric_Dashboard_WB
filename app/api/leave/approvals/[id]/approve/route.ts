@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { applyLeavePolicyAndMutateBalance, getAdvancePlBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
@@ -113,7 +114,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ? await getAdvancePlBalance(db, request.employee_id, overrideStartDate ?? request.start_date,
           overrideEndDate ?? request.end_date, id, false)
         : null);
-    if (advance?.error) return NextResponse.json({ error: advance.error }, { status: 503 });
+    if (advance?.error) return NextResponse.json({ error: reportPublicError(advance.error, "app/api/leave/approvals/[id]/approve") }, { status: 503 });
     if (advance) {
       if (mixedLeave !== undefined || alternateLeaveTypeCode !== undefined || Object.values(override).some((value) => value !== undefined)) {
         return NextResponse.json({ error: 'Approve the advance dates as requested. Ask the employee to edit the pending request if the dates need to change.' }, { status: 400 });
@@ -121,7 +122,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const { error } = await db.rpc('fn_reserve_advance_pl', {
         p_id: id, p_approver: actingEmployee.id, p_role: approverRole, p_expected_update: request.updated_at,
       });
-      if (error) return NextResponse.json({ error: error.message }, { status: 409 });
+      if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/approvals/[id]/approve") }, { status: 409 });
       await notifyLeaveEvent(db, {
         type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
         decidedById: actingEmployee.id, leaveTypeCode: 'PL', startDate: request.start_date, endDate: request.end_date,
@@ -157,7 +158,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       p_request_id: id, p_approver_id: actingEmployee.id, p_role: approverRole,
       p_expected_update: request.updated_at, p_reason: reason, p_parts: parts,
     });
-    if (error) return NextResponse.json({ error: error.message }, { status: 409 });
+    if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/approvals/[id]/approve") }, { status: 409 });
     await notifyLeaveEvent(db, {
       type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
       decidedById: actingEmployee.id, leaveTypeCode: requestedType.code, startDate: request.start_date,
@@ -184,7 +185,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   });
 
   if (result.violation) {
-    return NextResponse.json({ error: result.violation.reason }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(result.violation.reason, "app/api/leave/approvals/[id]/approve") }, { status: 400 });
   }
 
   return NextResponse.json({

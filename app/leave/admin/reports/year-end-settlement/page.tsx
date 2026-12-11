@@ -30,9 +30,9 @@ interface SettlementEmployee {
   employeeCode: string;
   department: string;
   office: string;
-  sl: number;
-  cl: number;
-  pl: number;
+  sl: number | null;
+  cl: number | null;
+  pl: number | null;
   totalPool: number;
   carryForward: number;
   encashment: number;
@@ -157,9 +157,9 @@ export default function YearEndSettlementPage() {
       'Name': emp.name,
       'Department': emp.department,
       'Office': emp.office,
-      'Unused SL': emp.sl,
-      'Unused CL': emp.cl,
-      'Unused PL': emp.pl,
+      'Unused SL': emp.sl ?? '',
+      'Unused CL': emp.cl ?? '',
+      'Unused PL': emp.pl ?? '',
       'Total Unused Pool': emp.totalPool,
       'Carry-Forward (Max 7d)': emp.carryForward,
       'Encashment Payout (Max 7d)': emp.encashment,
@@ -197,9 +197,9 @@ export default function YearEndSettlementPage() {
       'Employee Code': emp.employeeCode,
       'Name': emp.name,
       'Department': emp.department,
-      'Unused SL': emp.sl,
-      'Unused CL': emp.cl,
-      'Unused PL': emp.pl,
+      'Unused SL': emp.sl ?? '',
+      'Unused CL': emp.cl ?? '',
+      'Unused PL': emp.pl ?? '',
       'Total Unused Pool': emp.totalPool,
       'Carry-Forward': emp.carryForward,
       'Encashment': emp.encashment,
@@ -583,13 +583,13 @@ export default function YearEndSettlementPage() {
                       </td>
                       <td className="py-3 px-4 text-[var(--text-muted)]">{emp.department}</td>
                       <td className="py-3 px-4 text-center font-mono text-[var(--text-muted)]">
-                        {emp.sl}
+                        {emp.sl ?? '—'}
                       </td>
                       <td className="py-3 px-4 text-center font-mono text-[var(--text-muted)]">
-                        {emp.cl}
+                        {emp.cl ?? '—'}
                       </td>
                       <td className="py-3 px-4 text-center font-mono text-[var(--text-muted)]">
-                        {emp.pl}
+                        {emp.pl ?? '—'}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">

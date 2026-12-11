@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .maybeSingle();
 
   if (fetchError) {
-    return NextResponse.json({ error: fetchError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(fetchError, "app/api/leave/admin/employees/[id]/create-login") }, { status: 400 });
   }
   if (!employee) {
     return NextResponse.json({ error: 'Employee not found' }, { status: 404 });
@@ -67,8 +68,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json(
       {
         error: alreadyExists
-          ? 'An Auth account for this email already exists — link it manually via the Supabase dashboard, then try again.'
-          : createError.message,
+          ? 'An account for this email already exists. Use Link existing account on the employee’s Details tab.'
+          : reportPublicError(createError, 'create employee login', 'Could not create the account. Please try again.'),
       },
       { status: 400 }
     );
@@ -84,9 +85,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .eq('id', id);
 
   if (linkError) {
+    reportPublicError(linkError, 'link the new employee login');
     return NextResponse.json(
       {
-        error: `Account created (id: ${created.user.id}) but linking employees.auth_user_id failed: ${linkError.message}. The auth.users row exists but is orphaned — link it manually.`,
+        error: 'The account was created, but it could not be linked. Use Link existing account on the employee’s Details tab.',
       },
       { status: 207 }
     );

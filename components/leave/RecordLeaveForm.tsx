@@ -40,6 +40,7 @@ export default function RecordLeaveForm({
   presetEmployeeId,
   presetDate,
   presetIsHalfDay,
+  lockedHalfDaySession,
   presetLeaveTypeCode,
   lockHalfDay,
   payrollDecision,
@@ -53,6 +54,7 @@ export default function RecordLeaveForm({
   // since these are all optional).
   presetDate?: string;
   presetIsHalfDay?: boolean;
+  lockedHalfDaySession?: 'AM' | 'PM';
   presetLeaveTypeCode?: 'SL' | 'CL' | 'PL' | 'LWP';
   // When true, this row was already classified as a half-day case (see
   // lib/attendanceExceptions.ts's classifyEmployeeDay) — the punches
@@ -71,7 +73,7 @@ export default function RecordLeaveForm({
 
   const [leaveTypeCode, setLeaveTypeCode] = useState<'SL' | 'CL' | 'PL' | 'LWP'>(payrollDecision === 'lwp' ? 'LWP' : presetLeaveTypeCode ?? 'SL');
   const [isHalfDay, setIsHalfDay] = useState(lockHalfDay ? true : presetIsHalfDay ?? false);
-  const [halfDaySession, setHalfDaySession] = useState<'AM' | 'PM'>('AM');
+  const [halfDaySession, setHalfDaySession] = useState<'AM' | 'PM'>(lockedHalfDaySession ?? 'AM');
   const [startDate, setStartDate] = useState(presetDate ?? '');
   const [endDate, setEndDate] = useState(payrollDecision ? presetDate ?? '' : '');
   const [numDays, setNumDays] = useState<number>(1);
@@ -337,7 +339,7 @@ export default function RecordLeaveForm({
                 onChange={(e) => setIsHalfDay(e.target.checked)}
               />
               Half day
-              {lockHalfDay && <span className="text-[11px] text-[var(--text-muted)]">(punches confirm this is a half day)</span>}
+              {lockHalfDay && <span className="text-[11px] text-[var(--text-muted)]">(payroll review is for a half day)</span>}
             </label>
           </div>
         </div>
@@ -361,6 +363,7 @@ export default function RecordLeaveForm({
               <label className="block text-xs text-[var(--text-muted)] mb-1">Session</label>
               <select
                 value={halfDaySession}
+                disabled={!!lockedHalfDaySession}
                 onChange={(e) => setHalfDaySession(e.target.value as 'AM' | 'PM')}
                 className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)]"
               >

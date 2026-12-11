@@ -21,7 +21,7 @@ function Modal({
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="bg-[var(--bg-surface)] border border-[var(--border)] rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden"
+        className="bg-[var(--bg-surface)] border border-[var(--border)] rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] mx-4 overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-[var(--border)]">
@@ -48,8 +48,8 @@ export default function LeaveCorrectionModal({
 }: LeaveCorrectionModalProps) {
   const [correctMode, setCorrectMode] = useState<'adjust' | 'reverse'>('adjust');
   const [adjustedDays, setAdjustedDays] = useState<number>(correctingRow.totalDays);
-  const [adjustedStartDate] = useState<string>(correctingRow.startDate);
-  const [adjustedEndDate] = useState<string>(correctingRow.endDate);
+  const [adjustedStartDate, setAdjustedStartDate] = useState(correctingRow.startDate);
+  const [adjustedEndDate, setAdjustedEndDate] = useState(correctingRow.endDate);
   const [firstDayHalfDay, setFirstDayHalfDay] = useState<boolean>(correctingRow.isHalfDay);
   const [halfDaySession, setHalfDaySession] = useState<'AM' | 'PM'>((correctingRow.halfDaySession as 'AM' | 'PM') || 'AM');
   const [correctionReason, setCorrectionReason] = useState('');
@@ -82,6 +82,10 @@ export default function LeaveCorrectionModal({
       setErrorMessage('Total days must be in increments of 0.5 (e.g. 0.5, 1.0, 3.5).');
       return;
     }
+    if (correctMode === 'adjust' && (!adjustedStartDate || !adjustedEndDate || adjustedStartDate > adjustedEndDate)) {
+      setErrorMessage('Enter a valid start and end date.');
+      return;
+    }
 
     setIsSubmitting(true);
     setErrorMessage(null);
@@ -95,6 +99,7 @@ export default function LeaveCorrectionModal({
           newTotalDays: correctMode === 'adjust' ? adjustedDays : 0,
           newStartDate: adjustedStartDate,
           newEndDate: adjustedEndDate,
+          requestVersion: correctingRow.updatedAt,
           firstDayHalfDay,
           firstDaySession: halfDaySession,
         }),
@@ -195,6 +200,18 @@ export default function LeaveCorrectionModal({
 
         {correctMode === 'adjust' ? (
           <div className="space-y-3.5">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label>Start date
+                <input type="date" value={adjustedStartDate} onChange={(event) => setAdjustedStartDate(event.target.value)}
+                  disabled={!!correctingRow.mixedLeaveGroupId}
+                  className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2" />
+              </label>
+              <label>End date
+                <input type="date" min={adjustedStartDate} value={adjustedEndDate} onChange={(event) => setAdjustedEndDate(event.target.value)}
+                  disabled={!!correctingRow.mixedLeaveGroupId}
+                  className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2" />
+              </label>
+            </div>
             {/* Quick Shortcuts */}
             {correctingRow.totalDays > 0.5 && (
               <div className="space-y-1.5">

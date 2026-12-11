@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/onboarding") }, { status: 400 });
   }
   if (!data) {
     return NextResponse.json({ error: 'No employee record is linked to this account.' }, { status: 404 });

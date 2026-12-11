@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 
@@ -43,7 +44,7 @@ export async function GET() {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
       {
-        error: `Failed to load offices: ${message}`,
+        error: reportPublicError(`Failed to load offices: ${message}`, "app/api/leave/offices"),
         offices: [
           { code: 'MUM', name: 'Mumbai' },
           { code: 'HYD', name: 'Hyderabad' },

@@ -2,6 +2,7 @@
 import { useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { knownErrorMessage } from '@/lib/publicErrors';
 
 // The ONE login page for the whole app (single-login pivot — see
 // middleware.ts's header comment and PROGRESS.md point 5). Used to be
@@ -72,7 +73,7 @@ function LoginForm() {
     });
     if (error) {
       setGoogleLoading(false);
-      setError(error.message);
+      setError(knownErrorMessage(error) ?? 'Could not start Google sign-in. Please try again.');
     }
     // On success the browser navigates away to Google, so there is
     // nothing further to do here — app/api/auth/callback/route.ts takes
@@ -87,7 +88,7 @@ function LoginForm() {
     const { data: signInData, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       setLoading(false);
-      setError(error.message);
+      setError(knownErrorMessage(error) ?? 'Could not sign in. Please try again.');
       return;
     }
 

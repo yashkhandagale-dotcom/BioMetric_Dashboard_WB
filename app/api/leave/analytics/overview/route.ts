@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest) {
 
   const parsed = parseAnalyticsFilters(req.nextUrl.searchParams);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(parsed.error, "app/api/leave/analytics/overview") }, { status: 400 });
   }
 
   const { filters } = parsed;
@@ -115,7 +116,7 @@ export async function GET(req: NextRequest) {
         .range(from, to)
     );
     if (empErr) {
-      return NextResponse.json({ error: `Failed to load employees: ${empErr.message}` }, { status: 500 });
+      return NextResponse.json({ error: reportPublicError(`Failed to load employees: ${empErr.message}`, "app/api/leave/analytics/overview") }, { status: 500 });
     }
 
     // Filter employees by office / department if specified
@@ -153,7 +154,7 @@ export async function GET(req: NextRequest) {
         .range(from, to)
     );
     if (reqErr) {
-      return NextResponse.json({ error: `Failed to load leave requests: ${reqErr.message}` }, { status: 500 });
+      return NextResponse.json({ error: reportPublicError(`Failed to load leave requests: ${reqErr.message}`, "app/api/leave/analytics/overview") }, { status: 500 });
     }
 
     // 3. Fetch prior FY leave requests for delta KPIs and trend overlay

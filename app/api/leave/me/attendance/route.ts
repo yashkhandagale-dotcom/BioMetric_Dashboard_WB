@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 ﻿import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getEmployeeAttendanceKPIs } from '@/lib/leaveSupabase/getEmployeeAttendanceKPIs';
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
 
   const { kpis, recordCount, error } = await getEmployeeAttendanceKPIs(supabase, me.id, start, end);
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/me/attendance") }, { status: 400 });
   }
 
   return NextResponse.json({ kpis, recordCount, start, end });

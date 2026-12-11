@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { applyForWfh } from '@/lib/leaveSupabase/wfhRequests';
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
     halfDaySession,
     reason,
   });
-  if (error) return NextResponse.json({ error }, { status: 400 });
+  if (error) return NextResponse.json({ error: error == null ? error : reportPublicError(error, "app/api/leave/wfh") }, { status: 400 });
 
   return NextResponse.json({ id });
 }
@@ -84,7 +85,7 @@ export async function GET(req: NextRequest) {
   }
 
   const { data, error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/wfh") }, { status: 500 });
 
   return NextResponse.json({ requests: data ?? [] });
 }

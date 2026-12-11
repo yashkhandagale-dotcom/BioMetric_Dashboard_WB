@@ -168,7 +168,7 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
 
       {reportsError && (
         <div className="bg-red-50 dark:bg-red-500/15 border border-red-500/30 text-red-700 dark:text-red-300 text-sm font-medium rounded-2xl px-4 py-3">
-          Could not load your team: {reportsError.message}
+          {reportPublicError(reportsError, 'load leave team', 'Could not load your team. Please try again.')}
         </div>
       )}
 
@@ -253,3 +253,4 @@ function StatCard({
   }
   return content;
 }
+import { reportPublicError } from '@/lib/serverErrors';

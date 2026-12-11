@@ -1,9 +1,11 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getEffectiveApproverId } from '@/lib/leaveSupabase/organization';
 
 function approvalRequestTable(notification: { type: string; title: string }) {
   const title = notification.title.toLowerCase();
+  if (title === 'leave correction requested' || title === 'leave correction ready for hr') return null;
   if (notification.type === 'wfh_submitted') return 'wfh_requests';
   if (notification.type === 'leave_submitted' || notification.type === 'leave_start_pending') return 'leave_requests';
   if (notification.type === 'leave_reminder') {
@@ -41,7 +43,7 @@ export async function GET(_req: NextRequest) {
     .order('created_at', { ascending: false })
     .limit(30);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/notifications") }, { status: 500 });
 
   const notifications = data ?? [];
   const canReview = ['manager', 'lead', 'hr_super_admin'].includes(actingEmployee.role);
@@ -60,7 +62,7 @@ export async function GET(_req: NextRequest) {
       return result.error;
     }));
     const lookupError = lookups.find(Boolean);
-    if (lookupError) return NextResponse.json({ error: lookupError.message }, { status: 500 });
+    if (lookupError) return NextResponse.json({ error: reportPublicError(lookupError, "app/api/leave/notifications") }, { status: 500 });
   }
 
   const allowedEmployees = new Set<string>();
@@ -69,7 +71,7 @@ export async function GET(_req: NextRequest) {
   if (employeeIds.length > 0) {
     const { data: employees, error: employeeError } = await service.from('employees')
       .select('id, department, reporting_lead_id').in('id', employeeIds);
-    if (employeeError) return NextResponse.json({ error: employeeError.message }, { status: 500 });
+    if (employeeError) return NextResponse.json({ error: reportPublicError(employeeError, "app/api/leave/notifications") }, { status: 500 });
     await Promise.all((employees ?? []).map(async (employee) => {
       const { approverId } = await getEffectiveApproverId(service, employee);
       if (approverId === actingEmployee.id) allowedEmployees.add(employee.id);
@@ -77,7 +79,16 @@ export async function GET(_req: NextRequest) {
     }));
   }
 
-  const visibleNotifications = notifications.flatMap((notification) => {
+  const visibleNotifications = notifications.flatMap<(typeof notifications)[number] & {
+    can_review: boolean; can_quick_approve: boolean; review_url?: string;
+  }>((notification) => {
+    if ((notification.type === 'leave_submitted' && notification.title === 'Leave correction requested') ||
+        (notification.type === 'leave_approved' && notification.title === 'Leave correction ready for HR')) {
+      return [{
+        ...notification, can_review: canReview, can_quick_approve: false,
+        review_url: '/leave/approvals#leave-corrections',
+      }];
+    }
     const table = approvalRequestTable(notification);
     if (!table) return [{ ...notification, can_review: false, can_quick_approve: false }];
     const employeeId = requests.get(`${table}:${notification.leave_request_id}`);
@@ -91,6 +102,7 @@ export async function GET(_req: NextRequest) {
       ...notification,
       can_review: true,
       can_quick_approve: table === 'leave_requests' && actingEmployee.role !== 'hr_super_admin',
+      review_url: table === 'leave_requests' ? `/leave/approvals?leaveRequestId=${encodeURIComponent(notification.leave_request_id!)}` : undefined,
     }];
   });
   const unreadCount = visibleNotifications.filter((n) => !n.is_read).length;
@@ -119,6 +131,6 @@ export async function PATCH(req: NextRequest) {
   query = all ? query.eq('is_read', false) : query.eq('id', id ?? '00000000-0000-0000-0000-000000000000');
 
   const { error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/notifications") }, { status: 500 });
   return NextResponse.json({ ok: true });
 }

@@ -38,6 +38,7 @@ interface UnmarkedItem {
   firstPunch?: string | null;
   lastPunch?: string | null;
   dayCount: number;
+  uncoveredSession?: 'AM' | 'PM';
   paidLeaveUnavailableReason?: string;
   rejectedHalfDay?: boolean;
 }
@@ -224,6 +225,7 @@ export default function PayableDaysReportPage() {
     employeeName: string;
     date: string;
     isHalfDay?: boolean;
+    uncoveredSession?: 'AM' | 'PM';
     decision: 'paid' | 'lwp';
   } | null>(null);
   const [regulariseFor, setRegulariseFor] = useState<{ employeeId: string; date: string } | null>(null);
@@ -481,7 +483,7 @@ export default function PayableDaysReportPage() {
       'Gross Days in Month': emp.totalDaysInMonth,
       'Approved LWP Days': emp.lwpDays,
       'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
-      'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
+      'Total Deductions': emp.totalDeductedDays ?? ((emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0)),
       'Current Month Payable Days': emp.currentPayableDays ?? emp.payableDays,
       'Prior Month Carry-forward': emp.carriedDays ?? 0,
       'Deferred to Next Salary': emp.deferredDays ?? 0,
@@ -1337,6 +1339,7 @@ export default function PayableDaysReportPage() {
                                   employeeName: emp.name,
                                   date: item.date,
                                   isHalfDay: item.kind === 'half_day',
+                                  uncoveredSession: item.uncoveredSession,
                                   decision: 'paid',
                                 });
                               }}
@@ -1349,7 +1352,7 @@ export default function PayableDaysReportPage() {
                               type="button"
                               onClick={() => setRecordLeaveFor({
                                 employeeId: emp.employeeId, employeeName: emp.name, date: item.date,
-                                isHalfDay: item.kind === 'half_day', decision: 'lwp',
+                                isHalfDay: item.kind === 'half_day', uncoveredSession: item.uncoveredSession, decision: 'lwp',
                               })}
                               className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
                             >
@@ -1436,6 +1439,7 @@ export default function PayableDaysReportPage() {
           employeeName={recordLeaveFor.employeeName}
           presetDate={recordLeaveFor.date}
           presetIsHalfDay={recordLeaveFor.isHalfDay}
+          lockedHalfDaySession={recordLeaveFor.uncoveredSession}
           payrollDecision={recordLeaveFor.decision}
           title={recordLeaveFor.decision === 'lwp' ? 'Mark LWP' : 'Record Paid Leave'}
           lockHalfDay={recordLeaveFor.isHalfDay}

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { rejectWfhRequest } from '@/lib/leaveSupabase/wfhRequests';
@@ -43,6 +44,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const result = await rejectWfhRequest(sessionClient, id, actingEmployee.id, comment ?? '');
-  if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
+  if (result.error) return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/wfh/[id]/reject") }, { status: 400 });
   return NextResponse.json({ id: result.id });
 }

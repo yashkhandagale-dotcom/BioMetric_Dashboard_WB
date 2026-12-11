@@ -21,8 +21,8 @@
 // rather than re-deriving the subtraction itself.
 
 // Lunch window constants (minutes from midnight)
-const LUNCH_START = 13 * 60; // 13:00
-const LUNCH_END   = 14 * 60; // 14:00
+export const LUNCH_START = 13 * 60; // 13:00
+export const LUNCH_END   = 14 * 60; // 14:00
 
 /**
  * Returns how many minutes of the lunch window [13:00–14:00] overlap with

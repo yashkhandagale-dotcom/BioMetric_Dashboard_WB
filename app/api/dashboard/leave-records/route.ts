@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createDashboardClient } from '@/lib/supabase/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -93,7 +94,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
-      { error: `Leave Tracker is not reachable (config error): ${message}`, records: [] },
+      { error: reportPublicError(`Leave Tracker is not reachable (config error): ${message}`, "app/api/dashboard/leave-records"), records: [] },
       { status: 502 }
     );
   }
@@ -114,7 +115,7 @@ export async function GET(req: NextRequest) {
 
   if (error) {
     return NextResponse.json(
-      { error: `Could not read leave data from the Leave Tracker: ${error.message}`, records: [] },
+      { error: reportPublicError(`Could not read leave data from the Leave Tracker: ${error.message}`, "app/api/dashboard/leave-records"), records: [] },
       { status: 502 }
     );
   }

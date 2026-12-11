@@ -9,6 +9,8 @@ import { getEmployeeBalancesByFY } from './getEmployeeBalances';
 import { reconcileLeaveRequestAgainstAttendance } from './reconcileLeaveAttendance';
 import { getLeaveOverlapWarning } from './leaveOverlap';
 import { getIndiaLeaveFY } from './fyHelpers';
+import { isDuplicateLeaveError } from '../publicErrors';
+import { reportPublicError } from '../serverErrors';
 
 // =====================================================================
 // applyLeavePolicyAndMutateBalance
@@ -589,8 +591,12 @@ async function createAndMaybeApprove(
   if (insertError || !created) {
     return {
       requestId: null,
-      violation: { type: 'insert_failed', reason: insertError?.message ??
-        (editing ? 'The pending request changed or is no longer editable. Refresh your leave history.' : 'Failed to create leave request') },
+      violation: {
+        type: isDuplicateLeaveError(insertError) ? 'duplicate_leave' : 'insert_failed',
+        reason: reportPublicError(insertError, 'save leave request',
+          editing ? 'The pending request changed or is no longer editable. Refresh your leave history.'
+            : 'Could not save the leave request. Please try again.'),
+      },
       convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
     };
   }
@@ -623,7 +629,8 @@ async function createAndMaybeApprove(
   // 3-day range entered by HR.
   const attendanceReconciliation = await reconcileLeaveRequestAgainstAttendance(service, created.id);
   if (!attendanceReconciliation.ok) {
-    policyNotes.push(`Attendance half-day reconciliation could not be completed: ${attendanceReconciliation.error}`);
+    reportPublicError(attendanceReconciliation.error, 'reconcile recorded leave with attendance');
+    policyNotes.push('Attendance could not be checked automatically. Review the attendance before processing payroll.');
   } else if (attendanceReconciliation.adjusted) {
     policyNotes.push(`Biometric attendance adjusted this leave from ${attendanceReconciliation.previousTotal} to ${attendanceReconciliation.totalDays} day(s). Short-day date(s): ${attendanceReconciliation.shortDates.join(', ')}.`);
   }

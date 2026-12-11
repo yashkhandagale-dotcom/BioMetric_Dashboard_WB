@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import {
@@ -35,7 +36,7 @@ export async function GET() {
     getLeaveTypeConfigs(sessionClient),
   ]);
   const firstError = configError || typesError;
-  if (firstError) return NextResponse.json({ error: firstError }, { status: 500 });
+  if (firstError) return NextResponse.json({ error: reportPublicError(firstError, "app/api/leave/config") }, { status: 500 });
 
   return NextResponse.json({ config, leaveTypes: types });
 }
@@ -59,13 +60,13 @@ export async function PUT(req: NextRequest) {
 
   if (policyConfig) {
     const { error: updateError } = await updateLeavePolicyConfig(sessionClient, policyConfig, employee!.id);
-    if (updateError) return NextResponse.json({ error: updateError }, { status: 500 });
+    if (updateError) return NextResponse.json({ error: reportPublicError(updateError, "app/api/leave/config") }, { status: 500 });
   }
 
   if (Array.isArray(leaveTypeUpdates)) {
     for (const update of leaveTypeUpdates) {
       const { error: updateError } = await updateLeaveTypeConfig(sessionClient, update, employee!.id);
-      if (updateError) return NextResponse.json({ error: updateError }, { status: 500 });
+      if (updateError) return NextResponse.json({ error: reportPublicError(updateError, "app/api/leave/config") }, { status: 500 });
     }
   }
 

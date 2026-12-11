@@ -56,6 +56,7 @@ export default function LeaveHistoryTable({
 
   const displayRows = useMemo(() => {
     if (!showActions) {
+      if (hrCorrection) return rows;
       const individual = rows.filter((row) => row.mixedLeaveGroupId || row.advancePlState);
       if (!individual.length) return consolidateLeaveRows(rows);
       return [...consolidateLeaveRows(rows.filter((row) => !row.mixedLeaveGroupId && !row.advancePlState)), ...individual]
@@ -86,7 +87,7 @@ export default function LeaveHistoryTable({
       });
     }
     return single.sort((a, b) => b.startDate.localeCompare(a.startDate));
-  }, [rows, showActions]);
+  }, [rows, showActions, hrCorrection]);
   const cancellingPart = confirmingId
     ? rows.find((row) => row.id === confirmingId && row.mixedLeaveGroupId && row.leaveTypeCode === 'LWP')
     : null;

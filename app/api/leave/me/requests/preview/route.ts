@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
   });
 
   if (result.error) {
-    return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/me/requests/preview") }, { status: 400 });
   }
 
   return NextResponse.json({

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'This range no longer contains only consecutive full-day absences. Refresh Attendance and try again.' }, { status: 409 });
     }
     const { data: id, error } = await db.rpc('submit_bulk_regularisation', { p_employee: employee.id, p_dates: dates, p_note: note });
-    if (error) return NextResponse.json({ error: error.message }, { status: 409 });
+    if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/regularisations/bulk") }, { status: 409 });
     await notifyEmployeeRegularisationRequest(db, { employeeId: employee.id, date: dates[0], dates, reason: note, requestId: id })
       .catch(err => console.error('Bulk regularisation notification failed', err));
     return NextResponse.json({ id });

@@ -12,6 +12,8 @@ import PersonalAttendanceReport from '@/components/leave/PersonalAttendanceRepor
 import LeaveBalanceCards from '@/components/leave/LeaveBalanceCards';
 import LeaveHistoryTable, { LeaveHistoryRow } from '@/components/leave/LeaveHistoryTable';
 import WfhPanel from '@/components/leave/WfhPanel';
+import { getCorrectionAction, getCorrectionWindow, isCorrectableApproval, type LeavePunch } from '@/lib/leaveCorrectionEligibility';
+import { reportPublicError } from '@/lib/serverErrors';
 
 type HistoryRow = {
   id: string;
@@ -53,7 +55,7 @@ type HistoryRow = {
 // given and the Status column already color-codes each one.
 type LeaveClient = Awaited<ReturnType<typeof createLeaveClient>>;
 
-async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient; employeeId: string }) {
+async function MyLeaveHistory({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
   const { data: historyRaw } = await selectAllRows<HistoryRow>((from, to) =>
       supabase
         .from('leave_requests')
@@ -67,8 +69,8 @@ async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient;
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
         `
         )
-        .eq('employee_id', employeeId)
-        .order('start_date', { ascending: false })
+        .eq('employee_id', employee.id)
+        .order('start_date', { ascending: false }).order('id')
         .range(from, to)
         .returns<HistoryRow[]>()
     );
@@ -107,6 +109,22 @@ async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient;
         }))[0],
     }));
 
+  const correctionWindow = getCorrectionWindow();
+  const firstClosedDate = history.filter((row) => row.startDate < correctionWindow.openStart && isCorrectableApproval(row))
+    .reduce<string | null>((first, row) => !first || row.startDate < first ? row.startDate : first, null);
+  let punches: LeavePunch[] = [];
+  if (firstClosedDate) {
+    const result = await selectAllRows<LeavePunch>((from, to) => supabase.from('attendance_records')
+      .select('date, in_time, out_time').eq('employee_code', employee.employee_code)
+      .gte('date', firstClosedDate).lt('date', correctionWindow.openStart)
+      .order('date').order('id').range(from, to));
+    if (result.error) reportPublicError(result.error, 'check closed leave against attendance');
+    else punches = result.data ?? [];
+  }
+  const rowsWithActions = history.map((row) => ({
+    ...row, correctionAction: getCorrectionAction(row, correctionWindow, punches, row.office),
+  }));
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -115,7 +133,7 @@ async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient;
           <p className="text-xs text-[var(--text-muted)] mt-0.5">{history.length} record{history.length !== 1 ? 's' : ''} found</p>
         </div>
       </div>
-      <LeaveHistoryTable rows={history} showActions />
+      <LeaveHistoryTable rows={rowsWithActions} showActions />
     </div>
   );
 }
@@ -217,7 +235,7 @@ export default async function LeaveMeHome() {
       <WfhPanel />
 
       <Suspense fallback={<LeaveTableSkeleton rows={4} cols={6} />}>
-        <MyLeaveHistory supabase={supabase} employeeId={employee.id} />
+        <MyLeaveHistory supabase={supabase} employee={employee} />
       </Suspense>
     </div>
   );

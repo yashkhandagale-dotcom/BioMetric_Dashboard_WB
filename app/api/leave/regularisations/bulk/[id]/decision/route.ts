@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -29,7 +30,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { error: decisionError } = await db.rpc('decide_bulk_regularisation', {
       p_request: id, p_actor: actor.id, p_approve: approve, p_comment: comment,
     });
-    if (decisionError) return NextResponse.json({ error: decisionError.message }, { status: 409 });
+    if (decisionError) return NextResponse.json({ error: reportPublicError(decisionError, "app/api/leave/regularisations/bulk/[id]/decision") }, { status: 409 });
     await insertLeaveNotification(db, {
       recipient_employee_id: employee.id, type: 'leave_reminder',
       title: approve ? 'Your bulk regularisation was approved' : 'Your bulk regularisation was rejected',

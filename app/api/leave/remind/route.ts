@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getEffectiveApproverId } from '@/lib/leaveSupabase/organization';
@@ -54,7 +55,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'You can only send reminders for your own direct reports' }, { status: 403 });
     }
     const result = await sendLeaveReminder(service, { mode: 'pending_request', requestId: leave_request_id }, 'manual');
-    if (!result.ok) return NextResponse.json({ error: result.error, nextAllowedAt: result.nextAllowedAt }, { status: 400 });
+    if (!result.ok) return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/remind"), nextAllowedAt: result.nextAllowedAt }, { status: 400 });
     return NextResponse.json({ ok: true });
   }
 
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'You can only send reminders for your own direct reports' }, { status: 403 });
     }
     const result = await sendLeaveReminder(service, { mode: 'missing_application', employeeId: employee_id, date }, 'manual');
-    if (!result.ok) return NextResponse.json({ error: result.error, nextAllowedAt: result.nextAllowedAt }, { status: 400 });
+    if (!result.ok) return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/remind"), nextAllowedAt: result.nextAllowedAt }, { status: 400 });
     return NextResponse.json({ ok: true });
   }
 

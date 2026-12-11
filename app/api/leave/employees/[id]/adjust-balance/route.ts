@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -61,7 +62,7 @@ export async function POST(
     .maybeSingle();
 
   if (empErr) {
-    return NextResponse.json({ error: `Failed to fetch employee: ${empErr.message}` }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(`Failed to fetch employee: ${empErr.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
   }
   if (!employee) {
     return NextResponse.json({ error: 'Employee not found.' }, { status: 404 });
@@ -112,7 +113,7 @@ export async function POST(
     .maybeSingle();
 
   if (balFetchErr) {
-    return NextResponse.json({ error: `Failed to fetch balance: ${balFetchErr.message}` }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(`Failed to fetch balance: ${balFetchErr.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
   }
 
   if (!balance) {
@@ -132,7 +133,7 @@ export async function POST(
       .single();
 
     if (insertErr || !newBalance) {
-      return NextResponse.json({ error: `Failed to create balance row: ${insertErr?.message}` }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(`Failed to create balance row: ${insertErr?.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
     }
     balance = newBalance;
   } else {
@@ -149,7 +150,7 @@ export async function POST(
       .single();
 
     if (updateErr || !updatedBal) {
-      return NextResponse.json({ error: `Failed to update balance: ${updateErr?.message}` }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(`Failed to update balance: ${updateErr?.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
     }
     balance = updatedBal;
   }

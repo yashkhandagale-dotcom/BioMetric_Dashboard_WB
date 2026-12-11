@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
@@ -104,11 +105,12 @@ export async function POST(req: NextRequest) {
   if (result.violation) {
     if (result.violation.type === 'debit_failed') {
       return NextResponse.json(
-        { error: result.violation.reason, policy_notes: result.policyNotes },
+        { error: reportPublicError(result.violation.reason, "app/api/leave/me/requests"), policy_notes: result.policyNotes },
         { status: 400 }
       );
     }
-    return NextResponse.json({ error: result.violation.reason }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(result.violation.reason, "app/api/leave/me/requests") },
+      { status: result.violation.type === 'duplicate_leave' ? 409 : 400 });
   }
 
   return NextResponse.json(

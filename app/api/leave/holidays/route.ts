@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getPredefinedHolidays } from '@/lib/predefinedHolidays';
@@ -45,7 +46,7 @@ export async function GET(req: NextRequest) {
       .select('office')
       .neq('employment_status', 'exited');
     if (officesError) {
-      return NextResponse.json({ error: officesError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(officesError, "app/api/leave/holidays") }, { status: 400 });
     }
     const officeCodes = Array.from(new Set((offices ?? []).map((o) => o.office)));
 
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
       supabase.from('custom_holidays').select('office_code, date, name').in('year', years).range(from, to)
     );
     if (customError) {
-      return NextResponse.json({ error: customError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(customError, "app/api/leave/holidays") }, { status: 400 });
     }
 
     const byDate = new Map<string, { date: string; name: string; offices: string[] }>();
@@ -82,6 +83,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ holidays });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Failed to load holidays: ${message}`, holidays: [] }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Failed to load holidays: ${message}`, "app/api/leave/holidays"), holidays: [] }, { status: 500 });
   }
 }

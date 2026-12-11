@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -94,16 +95,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       ]);
 
     if (empError) {
-      return NextResponse.json({ error: empError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(empError, "app/api/leave/employees/[id]/profile") }, { status: 400 });
     }
     if (!employee) {
       return NextResponse.json({ error: 'Employee not found' }, { status: 404 });
     }
     if (balError) {
-      return NextResponse.json({ error: balError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(balError, "app/api/leave/employees/[id]/profile") }, { status: 400 });
     }
     if (reqError) {
-      return NextResponse.json({ error: reqError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(reqError, "app/api/leave/employees/[id]/profile") }, { status: 400 });
     }
 
     const b = balanceRows[0];
@@ -221,7 +222,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Failed to load employee profile: ${message}` }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Failed to load employee profile: ${message}`, "app/api/leave/employees/[id]/profile") }, { status: 500 });
   }
 }
 
@@ -258,7 +259,7 @@ async function resolveReportingManagerId(
     .select('id')
     .eq('id', reportingManagerId)
     .maybeSingle();
-  if (mgrErr) return { errorResponse: NextResponse.json({ error: mgrErr.message }, { status: 400 }) };
+  if (mgrErr) return { errorResponse: NextResponse.json({ error: reportPublicError(mgrErr, "app/api/leave/employees/[id]/profile") }, { status: 400 }) };
   if (!mgr) {
     return { errorResponse: NextResponse.json({ error: 'Selected reporting-to employee was not found.' }, { status: 400 }) };
   }
@@ -321,7 +322,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .eq('id', id)
     .maybeSingle();
   if (existingError) {
-    return NextResponse.json({ error: existingError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(existingError, "app/api/leave/employees/[id]/profile") }, { status: 400 });
   }
   if (!existing) {
     return NextResponse.json({ error: 'Employee not found.' }, { status: 404 });
@@ -378,7 +379,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           .select('id, role')
           .eq('id', reporting_lead_id)
           .maybeSingle();
-        if (tlErr) return NextResponse.json({ error: tlErr.message }, { status: 400 });
+        if (tlErr) return NextResponse.json({ error: reportPublicError(tlErr, "app/api/leave/employees/[id]/profile") }, { status: 400 });
         if (!tl || tl.role !== 'lead') {
           return NextResponse.json({ error: 'Reporting Lead must be an employee with role = lead.' }, { status: 400 });
         }
@@ -429,7 +430,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .maybeSingle();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/employees/[id]/profile") }, { status: 400 });
   }
   if (!data) {
     return NextResponse.json({ error: 'Employee not found.' }, { status: 404 });
@@ -451,7 +452,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       .select('department')
       .eq('manager_id', id);
     if (curErr) {
-      return NextResponse.json({ error: `Saved, but could not read current departments: ${curErr.message}`, employee: data }, { status: 207 });
+      reportPublicError(curErr, 'read departments after saving profile');
+      return NextResponse.json({ error: 'The profile was saved, but department assignments could not be verified.', employee: data }, { status: 207 });
     }
     const currentDepts = new Set((currentlyManaged ?? []).map((d) => d.department));
 
@@ -464,7 +466,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         { onConflict: 'department' }
       );
       if (addErr) {
-        return NextResponse.json({ error: `Saved, but failed to assign some departments: ${addErr.message}`, employee: data }, { status: 207 });
+        reportPublicError(addErr, 'assign departments after saving profile');
+        return NextResponse.json({ error: 'The profile was saved, but some department assignments could not be added.', employee: data }, { status: 207 });
       }
     }
     if (toRemove.length > 0) {
@@ -473,7 +476,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         .update({ manager_id: null, updated_at: new Date().toISOString() })
         .in('department', toRemove);
       if (removeErr) {
-        return NextResponse.json({ error: `Saved, but failed to unassign some departments: ${removeErr.message}`, employee: data }, { status: 207 });
+        reportPublicError(removeErr, 'remove departments after saving profile');
+        return NextResponse.json({ error: 'The profile was saved, but some department assignments could not be removed.', employee: data }, { status: 207 });
       }
     }
   }

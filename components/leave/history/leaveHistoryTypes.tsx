@@ -1,4 +1,5 @@
 import React from 'react';
+import type { CorrectionAction } from '@/lib/leaveCorrectionEligibility';
 
 export type LeaveHistoryRow = {
   id: string;
@@ -17,12 +18,14 @@ export type LeaveHistoryRow = {
   status: string;
   isLwpOverride: boolean;
   appliedOn: string;
+  updatedAt?: string;
   recordedBy: string;
   correctedByName?: string | null;
   correctionReason?: string | null;
   balanceAllocation?: Record<string, number> | null;
   mixedLeaveGroupId?: string | null;
   advancePlState?: 'reserved' | 'confirmed' | 'needs_review' | null;
+  correctionAction?: CorrectionAction;
   mixedLeaveParts?: LeaveHistoryRow[];
   lwpReason?: string | null;
   pendingDetails?: { reason: string; actionPlan: string; requestVersion: string };

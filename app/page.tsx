@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import { reportPublicError } from '@/lib/serverErrors';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
@@ -66,7 +67,7 @@ export default async function Page({
           .from('employees')
           .select('employee_code')
           .in('id', employeeIds);
-        if (reportsError) teamError = `Could not load your team members: ${reportsError.message}`;
+        if (reportsError) teamError = reportPublicError(reportsError, 'load dashboard team', 'Could not load your team members. Please try again.');
         teamCodes = (reports ?? []).map((r) => r.employee_code);
       } else {
         teamCodes = [];
@@ -76,7 +77,7 @@ export default async function Page({
         .from('employees')
         .select('employee_code, department')
         .eq('reporting_lead_id', employee.id);
-      if (reportsError) teamError = `Could not load your team members: ${reportsError.message}`;
+      if (reportsError) teamError = reportPublicError(reportsError, 'load dashboard team', 'Could not load your team members. Please try again.');
       teamCodes = (reports ?? []).map((r) => r.employee_code);
       managedDepartments = Array.from(new Set((reports ?? []).map((r) => r.department).filter(Boolean)));
     }

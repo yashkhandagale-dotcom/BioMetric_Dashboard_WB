@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { applyLeavePolicyAndMutateBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   });
 
   if (result.violation) {
-    return NextResponse.json({ error: result.violation.reason }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(result.violation.reason, "app/api/leave/approvals/[id]/reject") }, { status: 400 });
   }
 
   return NextResponse.json({ leave_request: result.leaveRequest });

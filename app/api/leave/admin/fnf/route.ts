@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest) {
   const supabase = await createLeaveClient();
   const { result, error } = await calculateFnF(supabase, employeeId, lastWorkingDay);
   if (error || !result) {
-    return NextResponse.json({ error: error ?? 'Calculation failed.' }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/admin/fnf", 'Calculation failed.') }, { status: 400 });
   }
 
   const { error: insertErr } = await supabase.from('fnf_calculations').insert({
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
   // write failure, just surface it.
   if (insertErr) {
     return NextResponse.json(
-      { result, warning: `Calculated, but audit log failed to save: ${insertErr.message}` },
+      { result, warning: reportPublicError(insertErr, 'save full and final audit', 'The settlement was calculated, but its audit entry could not be saved.') },
       { status: 207 }
     );
   }

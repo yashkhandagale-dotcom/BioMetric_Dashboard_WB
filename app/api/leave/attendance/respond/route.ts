@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { respondToAttendanceException } from '@/lib/leaveSupabase/attendanceEscalation';
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
     leaveTypeCode,
   });
 
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+  if (!result.ok) return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/attendance/respond") }, { status: 400 });
 
   return NextResponse.json({
     ok: true,

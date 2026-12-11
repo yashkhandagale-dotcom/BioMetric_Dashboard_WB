@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -44,7 +45,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const advance = leaveType?.code === 'PL'
     ? await getAdvancePlBalance(createLeaveServiceClient(), row.employee_id, row.start_date, row.end_date, id, false)
     : null;
-  if (advance?.error) return NextResponse.json({ error: advance.error }, { status: 503 });
+  if (advance?.error) return NextResponse.json({ error: reportPublicError(advance.error, "app/api/leave/approvals/[id]/details") }, { status: 503 });
   const mixedLeaveDates = getMixedLeaveDates(row.start_date, row.end_date, Number(row.total_days));
   const workingDaysByFY = new Map<number, number>();
   for (const date of mixedLeaveDates) {

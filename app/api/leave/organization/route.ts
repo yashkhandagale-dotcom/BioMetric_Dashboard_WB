@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getDepartmentsWithManagers, getReportingHierarchy, getOrgTree } from '@/lib/leaveSupabase/organization';
@@ -53,7 +54,7 @@ export async function GET() {
 
     if (deptError || hierError || mgrListError || allEmpError || treeError) {
       return NextResponse.json(
-        { error: deptError || hierError || mgrListError?.message || allEmpError?.message || treeError },
+        { error: reportPublicError(deptError || hierError || mgrListError?.message || allEmpError?.message || treeError, "app/api/leave/organization") },
         { status: 400 }
       );
     }
@@ -76,7 +77,7 @@ export async function GET() {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Failed to load organization data: ${message}` }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Failed to load organization data: ${message}`, "app/api/leave/organization") }, { status: 500 });
   }
 }
 
@@ -108,7 +109,7 @@ export async function POST(req: NextRequest) {
     const { error } = await service
       .from('department_managers')
       .upsert({ department, manager_id, updated_at: new Date().toISOString() }, { onConflict: 'department' });
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/organization") }, { status: 400 });
     return NextResponse.json({ ok: true });
   }
 
@@ -157,7 +158,7 @@ export async function POST(req: NextRequest) {
       .from('employees')
       .update({ reporting_manager_id, updated_at: new Date().toISOString() })
       .eq('id', manager_id);
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/organization") }, { status: 400 });
     return NextResponse.json({ ok: true });
   }
 
@@ -183,7 +184,7 @@ export async function POST(req: NextRequest) {
       .eq('department', department)
       .eq('role', 'employee')
       .select('id');
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/organization") }, { status: 400 });
     // An UPDATE that matches zero rows is not a Postgres error, so this used
     // to report success while changing nothing (e.g. a department with only
     // lead/manager members). Say so instead of silently "saving".

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { combinePaidAndUnpaidHalves, mapTrackerLeaveType, type TrackerDayLeave } from '@/lib/leaveSupabase/leaveTypeMap';
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
     leaveService = createLeaveServiceClient();
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Leave Tracker is not reachable (config error): ${message}`, records: [] }, { status: 502 });
+    return NextResponse.json({ error: reportPublicError(`Leave Tracker is not reachable (config error): ${message}`, "app/api/dashboard/leave-lookup-batch"), records: [] }, { status: 502 });
   }
 
   const results: any[] = [];

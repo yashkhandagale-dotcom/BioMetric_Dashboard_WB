@@ -70,6 +70,7 @@ export interface LeaveEvent {
   // already-finished approved/auto_lwp request (see
   // applyLeavePolicyAndMutateBalance.ts's hrCorrectExistingRequest).
   correctionReason?: string;
+  correctionReversed?: boolean;
   decidedById?: string | null;
   lwpReason?: string | null;
   mixedLeave?: MixedLeavePart[];
@@ -218,7 +219,9 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
 
   const type: LeaveNotificationType =
     event.type === 'approved' ? 'leave_approved' : event.type === 'corrected' ? 'leave_corrected' : 'leave_cancelled';
-  const verb = event.type === 'approved' ? 'approved' : event.type === 'corrected' ? 'reversed by HR' : 'cancelled';
+  const verb = event.type === 'approved' ? 'approved'
+    : event.type === 'corrected' ? event.correctionReversed === false ? 'corrected' : 'reversed'
+      : 'cancelled';
   const isLwp = event.convertedToLwp || event.leaveTypeCode === 'LWP';
   const lwpNote = event.convertedToLwp
     ? ' (recorded as Leave Without Pay due to insufficient balance)'
@@ -319,10 +322,8 @@ export type LeaveReminderInput =
 
 // `trigger` mirrors attendanceEscalation.ts's EscalationReminderTrigger:
 // 'manual' (HR's "Send Reminder" button on ApprovalCard.tsx) is gated on
-// leave_policy_config's manual_reminder_cooldown_hours (default 24h) so
-// HR can't spam the same request; 'automatic' (the daily
-// pending-leave-reminders cron) keeps its existing once-per-day dedup
-// in app/api/leave/admin/jobs, unaffected by this gate.
+// leave_policy_config's manual_reminder_cooldown_hours (default 24h).
+// The daily pending-reminder job sends its own notifications atomically.
 export async function sendLeaveReminder(
   service: SupabaseClient,
   input: LeaveReminderInput,

@@ -83,7 +83,25 @@ export function getApprovedRegularisedDays(supabase: SupabaseClient, startDate: 
 // and the range version fetches every table it needs exactly once for
 // the whole range, then classifies in memory per day.
 
+type LeaveCoverage = {
+  is_half_day: boolean | null;
+  half_day_session: 'AM' | 'PM' | null;
+};
+
+export function getUncoveredAbsence(leave: LeaveCoverage[]): { dayCount: number; uncoveredSession?: 'AM' | 'PM' } | null {
+  if (leave.some(row => !row.is_half_day)) return null;
+  const hasAM = leave.some(row => row.half_day_session === 'AM');
+  const hasPM = leave.some(row => row.half_day_session === 'PM');
+  if (hasAM && hasPM) return null;
+  if (!leave.length) return { dayCount: 1 };
+  return { dayCount: 0.5, uncoveredSession: hasAM ? 'PM' : hasPM ? 'AM' : undefined };
+}
+
+type ApprovedLeaveRange = LeaveCoverage & { employee_id: string; start_date: string; end_date: string };
+
 export type AbsenteeCandidate = {
+  dayCount?: number;
+  uncoveredSession?: 'AM' | 'PM';
   employeeId: string;
   employeeCode: string;
   employeeName: string;
@@ -493,7 +511,7 @@ export async function getAttendanceExceptionsRange(
   supabase: SupabaseClient,
   rangeStart: string,
   rangeEnd: string,
-  options?: { includePendingRegularisations?: boolean; employee?: AttendanceExceptionScope },
+  options?: { includePendingRegularisations?: boolean; employee?: AttendanceExceptionScope; payrollAbsenceCoverage?: boolean },
 ): Promise<ExceptionRangeResult> {
   const startDate = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
   const endDate = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
@@ -537,11 +555,11 @@ export async function getAttendanceExceptionsRange(
     // Leave overlapping the range (not just leave fully inside it) — a
     // request that started before the range and ends inside it (or vice
     // versa) should still exempt the in-range days it covers.
-    selectAllRows<{ employee_id: string; start_date: string; end_date: string }>((from, to) => {
+    selectAllRows<ApprovedLeaveRange>((from, to) => {
       const query = supabase
         .from('leave_requests')
-        .select('employee_id, start_date, end_date')
-        .eq('status', 'approved')
+        .select('employee_id, start_date, end_date, is_half_day, half_day_session')
+        .in('status', options?.payrollAbsenceCoverage ? ['approved', 'auto_lwp'] : ['approved'])
         .lte('start_date', endDate)
         .gte('end_date', startDate);
       if (employee) query.eq('employee_id', employee.id);
@@ -596,10 +614,10 @@ export async function getAttendanceExceptionsRange(
     attendanceByDateAndCode.set(r.date, byCode);
   }
 
-  const leaveRangesByEmployee = new Map<string, { start: string; end: string }[]>();
+  const leaveRangesByEmployee = new Map<string, ApprovedLeaveRange[]>();
   for (const r of approvedLeave ?? []) {
     const list = leaveRangesByEmployee.get(r.employee_id) ?? [];
-    list.push({ start: r.start_date, end: r.end_date });
+    list.push(r);
     leaveRangesByEmployee.set(r.employee_id, list);
   }
 
@@ -652,11 +670,15 @@ export async function getAttendanceExceptionsRange(
       if (holidayDatesByOffice.get(emp.office)?.has(date)) continue;
       const result = classifyEmployeeDay(emp, date, attendanceByCode?.get(emp.employee_code), scheduledByEmployee.get(emp.id));
       if (!result) continue;
-      const empLeaveRanges = leaveRangesByEmployee.get(emp.id);
-      const onApprovedLeave = empLeaveRanges?.some((l) => l.start <= date && l.end >= date) ?? false;
       if (result.kind === 'absent') {
-        if (onApprovedLeave) continue;
-        absentees.push(result.row);
+        const coveringLeave = (leaveRangesByEmployee.get(emp.id) ?? [])
+          .filter(leave => leave.start_date <= date && leave.end_date >= date);
+        if (options?.payrollAbsenceCoverage) {
+          const uncovered = getUncoveredAbsence(coveringLeave);
+          if (uncovered) absentees.push({ ...result.row, ...uncovered });
+        } else if (!coveringLeave.length) {
+          absentees.push(result.row);
+        }
       } else {
         // Keep biometric short-day candidates visible even when approved leave
         // covers the date; reconciliation uses this evidence to consume 0.5.

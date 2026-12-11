@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
 
     const { data: employees, error } = await query;
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(error, "app/api/leave/employees") }, { status: 400 });
     }
     const filtered = (employees ?? []).filter((e) => {
       const name = (e.full_name || '').trim();
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
-      { error: `Failed to load employees: ${message}`, employees: [] },
+      { error: reportPublicError(`Failed to load employees: ${message}`, "app/api/leave/employees"), employees: [] },
       { status: 500 }
     );
   }
@@ -108,7 +109,7 @@ export async function POST(req: NextRequest) {
       .eq('id', pending_signup_id)
       .maybeSingle();
     if (pendingFetchError) {
-      return NextResponse.json({ error: pendingFetchError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(pendingFetchError, "app/api/leave/employees") }, { status: 400 });
     }
     if (!pending) {
       return NextResponse.json(
@@ -136,7 +137,7 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
 
   if (existingCodeError) {
-    return NextResponse.json({ error: existingCodeError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(existingCodeError, "app/api/leave/employees") }, { status: 400 });
   }
 
   if (existingByCode) {
@@ -175,7 +176,7 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (linkExistingError) {
-      return NextResponse.json({ error: linkExistingError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(linkExistingError, "app/api/leave/employees") }, { status: 400 });
     }
 
     // Update status to 'acknowledged' instead of deleting to preserve
@@ -226,7 +227,7 @@ export async function POST(req: NextRequest) {
     .single();
 
   if (insertError) {
-    return NextResponse.json({ error: insertError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(insertError, "app/api/leave/employees") }, { status: 400 });
   }
 
   if (pending_signup_id) {
@@ -255,8 +256,9 @@ export async function POST(req: NextRequest) {
         { onConflict: 'department' }
       );
     if (deptErr) {
+      reportPublicError(deptErr, 'assign departments to new employee');
       return NextResponse.json(
-        { error: `Employee created, but assigning departments failed: ${deptErr.message}`, employee },
+        { error: 'The employee was created, but departments could not be assigned. Open their profile to finish the setup.', employee },
         { status: 207 }
       );
     }
@@ -268,8 +270,9 @@ export async function POST(req: NextRequest) {
   });
 
   if (prorateError) {
+    reportPublicError(prorateError, 'pro-rate new employee leave');
     return NextResponse.json(
-      { error: `Employee created, but pro-ration failed: ${prorateError.message}`, employee },
+      { error: 'The employee was created, but their starting leave balances need HR review.', employee },
       { status: 207 }
     );
   }

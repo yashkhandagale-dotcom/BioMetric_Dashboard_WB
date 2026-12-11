@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -19,6 +20,7 @@ interface UnmarkedItem {
   firstPunch?: string | null;
   lastPunch?: string | null;
   dayCount: number;
+  uncoveredSession?: 'AM' | 'PM';
   paidLeaveUnavailableReason?: string;
   rejectedHalfDay?: boolean;
 }
@@ -77,7 +79,8 @@ export async function GET(req: NextRequest) {
     const { absentees, halfDayCandidates } = await getAttendanceExceptionsRange(
       supabase,
       lwpWindowStart,
-      lwpWindowEnd
+      lwpWindowEnd,
+      { payrollAbsenceCoverage: true, includePendingRegularisations: true },
     );
 
     // 2. Fetch employee balances for current FY
@@ -117,13 +120,17 @@ export async function GET(req: NextRequest) {
         });
       }
       const entry = employeeMap.get(a.employeeId)!;
+      const dayCount = a.dayCount ?? 1;
       entry.unmarkedItems.push({
         date: a.date,
-        kind: 'absent',
-        detail: 'Full day absent (no punches recorded)',
-        dayCount: 1.0,
+        kind: dayCount === 0.5 ? 'half_day' : 'absent',
+        detail: dayCount === 0.5
+          ? `No punches on the uncovered half-day${a.uncoveredSession ? ` (${a.uncoveredSession})` : ''}`
+          : 'Full day absent (no punches recorded)',
+        dayCount,
+        uncoveredSession: a.uncoveredSession,
       });
-      entry.totalUnmarkedDays = Number((entry.totalUnmarkedDays + 1.0).toFixed(2));
+      entry.totalUnmarkedDays += dayCount;
     }
 
     // Process half-day candidates
@@ -241,7 +248,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('Error fetching unmarked absences report:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(err.message || 'Internal server error', "app/api/leave/admin/reports/payable-days/unmarked") }, { status: 500 });
   }
 }
 
@@ -271,7 +278,8 @@ export async function POST(req: NextRequest) {
     const { absentees, halfDayCandidates } = await getAttendanceExceptionsRange(
       supabase,
       lwpWindowStart,
-      lwpWindowEnd
+      lwpWindowEnd,
+      { payrollAbsenceCoverage: true, includePendingRegularisations: true },
     );
 
     // 2. Fetch balances
@@ -292,7 +300,7 @@ export async function POST(req: NextRequest) {
       if (!employeeItems.has(a.employeeId)) {
         employeeItems.set(a.employeeId, { name: a.employeeName, items: [] });
       }
-      employeeItems.get(a.employeeId)!.items.push({ date: a.date, type: 'Full Day Absent' });
+      employeeItems.get(a.employeeId)!.items.push({ date: a.date, type: a.dayCount === 0.5 ? 'Half Day Absent' : 'Full Day Absent' });
     }
 
     for (const h of halfDayCandidates ?? []) {
@@ -353,7 +361,7 @@ export async function POST(req: NextRequest) {
     if (notificationsToInsert.length > 0) {
       const { error: notifErr } = await supabase.from('notifications').insert(notificationsToInsert);
       if (notifErr) {
-        return NextResponse.json({ error: notifErr.message }, { status: 500 });
+        return NextResponse.json({ error: reportPublicError(notifErr, "app/api/leave/admin/reports/payable-days/unmarked") }, { status: 500 });
       }
     }
 
@@ -364,7 +372,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('Error sending unmarked absences reminder:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(err.message || 'Internal server error', "app/api/leave/admin/reports/payable-days/unmarked") }, { status: 500 });
   }
 }
 

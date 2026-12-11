@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
@@ -31,6 +32,7 @@ import { selectAllRows } from '@/lib/attendanceExceptions';
 // of wide-range query that bug already bit once for attendance_records.
 
 type HistoryRow = {
+  updated_at: string;
   advance_pl_state: 'reserved' | 'confirmed' | 'needs_review' | null;
   mixed_leave_group_id: string | null;
   id: string;
@@ -79,7 +81,7 @@ export async function GET(req: NextRequest) {
       if (office) empQuery = empQuery.eq('office', office);
       const { data: matched, error: empError } = await empQuery;
       if (empError) {
-        return NextResponse.json({ error: empError.message }, { status: 400 });
+        return NextResponse.json({ error: reportPublicError(empError, "app/api/leave/history") }, { status: 400 });
       }
       employeeIds = (matched ?? []).map((e) => e.id);
       if (employeeIds.length === 0) {
@@ -95,7 +97,7 @@ export async function GET(req: NextRequest) {
         .eq('code', leaveTypeCode)
         .maybeSingle();
       if (ltError) {
-        return NextResponse.json({ error: ltError.message }, { status: 400 });
+        return NextResponse.json({ error: reportPublicError(ltError, "app/api/leave/history") }, { status: 400 });
       }
       if (!lt) {
         return NextResponse.json({ requests: [] });
@@ -109,7 +111,7 @@ export async function GET(req: NextRequest) {
         .select(
           `
           id, start_date, end_date, is_half_day, half_day_session, total_days,
-          status, source, is_lwp_override, applied_on, corrected_by, correction_reason, mixed_leave_group_id, advance_pl_state,
+          status, source, is_lwp_override, applied_on, updated_at, corrected_by, correction_reason, mixed_leave_group_id, advance_pl_state,
           employees!leave_requests_employee_id_fkey ( id, full_name, employee_code, department, office ),
           leave_types ( code, display_name ),
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
@@ -135,7 +137,7 @@ export async function GET(req: NextRequest) {
       return query.returns<HistoryRow[]>();
     });
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(error, "app/api/leave/history") }, { status: 400 });
     }
 
     const requests = (data ?? [])
@@ -159,6 +161,7 @@ export async function GET(req: NextRequest) {
         mixedLeaveGroupId: r.mixed_leave_group_id,
         advancePlState: r.advance_pl_state,
         appliedOn: r.applied_on,
+        updatedAt: r.updated_at,
         // No standalone "recorded by" column exists on leave_requests —
         // every entry today comes through the HR-manual path (source
         // 'hr_manual'; employee self-service apply is explicitly WON'T
@@ -172,6 +175,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ requests });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: `Failed to load leave history: ${message}` }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(`Failed to load leave history: ${message}`, "app/api/leave/history") }, { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { reportPublicError, publicResult } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import {
@@ -48,20 +49,20 @@ export async function GET(req: NextRequest) {
   try {
     if (startDateParam && endDateParam) {
       const result = await getAttendanceExceptionsRange(supabase, startDateParam, endDateParam);
-      return NextResponse.json(result);
+      return NextResponse.json(publicResult(result, "app/api/leave/attendance/exceptions"));
     }
     if (!dateParam) {
       // No date picked yet — show every pending row across the whole
       // uploaded history, not just the latest single day.
       const result = await getAttendanceExceptionsAllPending(supabase);
-      return NextResponse.json(result);
+      return NextResponse.json(publicResult(result, "app/api/leave/attendance/exceptions"));
     }
     const result = await getAttendanceExceptions(supabase, dateParam);
-    return NextResponse.json(result);
+    return NextResponse.json(publicResult(result, "app/api/leave/attendance/exceptions"));
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
-      { error: `Failed to compute attendance exceptions: ${message}`, absentees: [], halfDayCandidates: [] },
+      { error: reportPublicError(`Failed to compute attendance exceptions: ${message}`, "app/api/leave/attendance/exceptions"), absentees: [], halfDayCandidates: [] },
       { status: 500 }
     );
   }

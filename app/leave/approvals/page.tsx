@@ -285,10 +285,10 @@ export default async function LeaveApprovalsHome({ searchParams }: {
         </div>
       )}
 
-      <Suspense fallback={null}>
+      {!focusedLeaveId && <Suspense fallback={null}>
         {isHr && <AdvancePlReviewQueue />}
         <LeaveCorrectionQueue employee={employee} page={Math.max(1, Number.parseInt(params.correctionPage ?? '', 10) || 1)} />
-      </Suspense>
+      </Suspense>}
       <ApprovalsList
         key={JSON.stringify([selectedKind, page, search, department, focusedLeaveId])}
         queue={{ kind: selectedKind, page, totalRows, counts, search, department, departments, pageSize: PAGE_SIZE }}

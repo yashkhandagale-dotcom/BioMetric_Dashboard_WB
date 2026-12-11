@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .maybeSingle();
 
   if (fetchError) {
-    return NextResponse.json({ error: fetchError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(fetchError, "app/api/leave/admin/employees/[id]/invite") }, { status: 400 });
   }
   if (!employee) {
     return NextResponse.json({ error: 'Employee not found' }, { status: 404 });
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // but was never linked. Surface that distinctly so HR knows to link
     // rather than retry the invite.
     return NextResponse.json(
-      { error: `Invite failed: ${inviteError.message}. If this person already has a Supabase Auth account, link it directly instead of inviting.` },
+      { error: reportPublicError(`Invite failed: ${inviteError.message}. If this person already has a Supabase Auth account, link it directly instead of inviting.`, "app/api/leave/admin/employees/[id]/invite") },
       { status: 400 }
     );
   }
@@ -73,8 +74,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .eq('id', id);
 
   if (linkError) {
+    reportPublicError(linkError, 'link invited employee');
     return NextResponse.json(
-      { error: `Auth account created but linking employees.auth_user_id failed: ${linkError.message}. The auth.users row (id: ${invite.user.id}) exists but is orphaned — link it manually.` },
+      { error: 'The invitation created an account, but it could not be linked. Use Link existing account on the employee’s Details tab.' },
       { status: 207 }
     );
   }

@@ -10,6 +10,17 @@ import { getLwpDaysForEmployee } from './lwpDayCount';
 
 const CYCLE_CUTOFF_DAY = 25; // salary cycle: 25th of month N -> 24th of month N+1
 
+export function getSavedFnFPayrollDays(
+  settlement: { last_working_day: string; payable_days: number; calculation_detail?: { days?: { grossDays?: number } } | null },
+  standardBase: number,
+) {
+  const fallbackGross = Math.min(getFnFWindows(settlement.last_working_day).grossDays, standardBase);
+  const payableDays = Number(settlement.payable_days);
+  const grossDays = Math.max(payableDays, settlement.calculation_detail?.days?.grossDays ?? fallbackGross);
+  const lwpDays = round2(grossDays - payableDays);
+  return { grossDays, payableDays, lwpDays, unmarkedAbsentDays: 0, deductedDays: lwpDays };
+}
+
 /** Whole months from FY start (25-Mar, clamped to date_of_joining if later) to LWD. */
 export function monthsServedInFY(dateOfJoining: string, lwd: string, fyStartYear: number): number {
   const fyStart = new Date(Date.UTC(fyStartYear, 2, 25)); // month is 0-indexed: 2 = March

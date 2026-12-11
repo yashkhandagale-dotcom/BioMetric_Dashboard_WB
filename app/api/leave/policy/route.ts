@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 
@@ -23,7 +24,7 @@ export async function GET() {
     .order('code');
 
   if (error) {
-    return NextResponse.json({ error: error.message, leaveTypes: [] }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/policy"), leaveTypes: [] }, { status: 400 });
   }
 
   return NextResponse.json({ leaveTypes: leaveTypes ?? [] });

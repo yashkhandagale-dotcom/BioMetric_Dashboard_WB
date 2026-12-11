@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (rpcError) {
-      return NextResponse.json({ error: rpcError.message }, { status: 500 });
+      return NextResponse.json({ error: reportPublicError(rpcError, "app/api/leave/admin/comp-off") }, { status: 500 });
     }
 
     return NextResponse.json({
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('Error awarding comp-off:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(err.message || 'Internal server error', "app/api/leave/admin/comp-off") }, { status: 500 });
   }
 }
 

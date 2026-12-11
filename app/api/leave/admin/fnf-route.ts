@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 // NOTE: Intended route is app/api/leave/admin/fnf/route.ts (folder-based route).
 // If your environment requires that exact path, move this file to
 // app/api/leave/admin/fnf/route.ts (create the fnf directory) so Next
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
   const supabase = await createLeaveClient();
   const { result, error } = await calculateFnF(supabase, employeeId, lastWorkingDay);
   if (error || !result) {
-    return NextResponse.json({ error: error ?? 'Calculation failed.' }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(error, "app/api/leave/admin/fnf-route.ts", 'Calculation failed.') }, { status: 400 });
   }
 
   const { error: insertErr } = await supabase.from('fnf_calculations').insert({
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
 
   if (insertErr) {
     return NextResponse.json(
-      { result, warning: `Calculated, but audit log failed to save: ${insertErr.message}` },
+      { result, warning: reportPublicError(insertErr, 'save full and final audit', 'The settlement was calculated, but its audit entry could not be saved.') },
       { status: 207 }
     );
   }

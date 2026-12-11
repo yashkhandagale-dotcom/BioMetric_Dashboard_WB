@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { sendEscalationReminder, type EscalationTargetType } from '@/lib/leaveSupabase/attendanceEscalation';
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
   const service = createLeaveServiceClient();
   const result = await sendEscalationReminder(service, targetType, targetId, 'manual');
   if (!result.ok) {
-    return NextResponse.json({ error: result.error, reminderCount: result.reminderCount, nextAllowedAt: result.nextAllowedAt }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(result.error, "app/api/leave/attendance/remind"), reminderCount: result.reminderCount, nextAllowedAt: result.nextAllowedAt }, { status: 400 });
   }
 
   return NextResponse.json({ ok: true, reminderCount: result.reminderCount, isFinalReminder: result.isFinalReminder });

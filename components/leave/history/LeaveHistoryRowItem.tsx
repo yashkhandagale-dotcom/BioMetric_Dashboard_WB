@@ -54,6 +54,8 @@ export default function LeaveHistoryRowItem({
   const showCorrect = hrCorrection && !waitingForPaidBalance && (r.status === 'approved' || r.status === 'auto_lwp');
   const unpaidParts = r.mixedLeaveParts?.filter((part) => part.leaveTypeCode === 'LWP') ?? [];
   const unpaidDays = unpaidParts.reduce((sum, part) => sum + (part.status === 'approved' ? part.totalDays : 0), 0);
+  const correctionParts = (r.mixedLeaveParts ?? [r]).filter((part) => part.correctionAction === 'request');
+  const showContactHr = (r.mixedLeaveParts ?? [r]).some((part) => part.correctionAction === 'contact_hr');
 
   return (
     <tr className="hover:bg-[var(--bg-surface)]/60 transition-colors group">
@@ -185,21 +187,22 @@ export default function LeaveHistoryRowItem({
                 Edit
               </button>
             )}
-            {showActions && !r.mixedLeaveParts && !waitingForPaidBalance && (r.status === 'approved' || r.status === 'auto_lwp') && (
-              <button type="button" onClick={() => onRequestCorrection(r)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[var(--accent)] bg-[var(--accent)]/10">
-                Request correction
+            {showActions && correctionParts.map((part) => (
+              <button key={part.id} type="button" onClick={() => onRequestCorrection(part)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[var(--accent)] bg-[var(--accent)]/10">
+                Request correction{r.mixedLeaveParts && <> · {part.startDate}{part.halfDaySession ? ` (${part.halfDaySession})` : ''}</>}
               </button>
+            ))}
+            {showActions && showContactHr && (
+              <span className="rounded-lg bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300"
+                title="Payroll is closed. Share the leave dates and attendance details with HR.">
+                Contact HR for correction
+              </span>
             )}
-            {showActions && unpaidParts.filter((part) => part.status === 'approved').map((part) => (
-              part.startDate > todayYMD()
-                ? <button key={part.id} type="button" onClick={() => onCancel(part.id)} disabled={busyId === part.id}
-                    className="rounded-lg bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 disabled:opacity-40">
-                    Cancel unpaid · {part.startDate}{part.halfDaySession ? ` (${part.halfDaySession})` : ''}
-                  </button>
-                : <button key={part.id} type="button" onClick={() => onRequestCorrection(part)}
-                    className="rounded-lg bg-[var(--accent)]/10 px-2.5 py-1 text-xs font-semibold text-[var(--accent)]">
-                    Request correction · {part.startDate}
-                  </button>
+            {showActions && unpaidParts.filter((part) => part.status === 'approved' && part.startDate > todayYMD()).map((part) => (
+              <button key={part.id} type="button" onClick={() => onCancel(part.id)} disabled={busyId === part.id}
+                className="rounded-lg bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 disabled:opacity-40">
+                Cancel unpaid · {part.startDate}{part.halfDaySession ? ` (${part.halfDaySession})` : ''}
+              </button>
             ))}
             {showCancel && (
               <button

@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getDepartmentsWithManagers } from '@/lib/leaveSupabase/organization';
@@ -28,14 +29,14 @@ export async function GET() {
 
     const { departments, error } = await getDepartmentsWithManagers(supabase);
     if (error) {
-      return NextResponse.json({ error }, { status: 400 });
+      return NextResponse.json({ error: error == null ? error : reportPublicError(error, "app/api/leave/departments") }, { status: 400 });
     }
 
     return NextResponse.json({ departments });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
-      { error: `Failed to load departments: ${message}`, departments: [] },
+      { error: reportPublicError(`Failed to load departments: ${message}`, "app/api/leave/departments"), departments: [] },
       { status: 500 }
     );
   }

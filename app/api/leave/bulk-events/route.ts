@@ -1,3 +1,4 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
       .select('id')
       .eq('office', office);
     if (officeError) {
-      return NextResponse.json({ error: officeError.message }, { status: 400 });
+      return NextResponse.json({ error: reportPublicError(officeError, "app/api/leave/bulk-events") }, { status: 400 });
     }
     for (const e of officeEmployees ?? []) targetIds.add(e.id);
   }
@@ -110,7 +111,7 @@ export async function POST(req: NextRequest) {
     .select('id');
 
   if (insertError) {
-    return NextResponse.json({ error: insertError.message }, { status: 400 });
+    return NextResponse.json({ error: reportPublicError(insertError, "app/api/leave/bulk-events") }, { status: 400 });
   }
 
   return NextResponse.json({

@@ -14,6 +14,7 @@ export default function RecordLeaveDrawer({
   employeeName,
   presetDate,
   presetIsHalfDay,
+  lockedHalfDaySession,
   presetLeaveTypeCode,
   lockHalfDay,
   payrollDecision,
@@ -31,6 +32,7 @@ export default function RecordLeaveDrawer({
   // "Mark Half Day" action instead of a plain Record Leave.
   presetDate?: string;
   presetIsHalfDay?: boolean;
+  lockedHalfDaySession?: 'AM' | 'PM';
   presetLeaveTypeCode?: 'SL' | 'CL' | 'PL' | 'LWP';
   // Passed by HalfDayPanel — locks the "Half day" toggle on so a row
   // already classified as a half-day can't be recorded as a full-day
@@ -91,6 +93,7 @@ export default function RecordLeaveDrawer({
             presetEmployeeId={employeeId}
             presetDate={presetDate}
             presetIsHalfDay={presetIsHalfDay}
+            lockedHalfDaySession={lockedHalfDaySession}
             presetLeaveTypeCode={presetLeaveTypeCode}
             lockHalfDay={lockHalfDay}
             payrollDecision={payrollDecision}

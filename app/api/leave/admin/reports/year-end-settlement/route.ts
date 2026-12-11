@@ -1,9 +1,10 @@
+import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getIndiaLeaveFY, formatFYLabel, getEncashmentSalaryMonth } from '@/lib/leaveSupabase/fyHelpers';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
-import { settleAnnualLeave } from '@/lib/leaveSupabase/annualSettlement';
+import { getAnnualSettlementReportEmployees, settleAnnualLeave, type PostedAnnualSettlement } from '@/lib/leaveSupabase/annualSettlement';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 
 export async function GET(req: NextRequest) {
@@ -25,13 +26,13 @@ export async function GET(req: NextRequest) {
     const db = createLeaveServiceClient();
     const [{ rows, error: balanceError }, { data: posted, error: postedError }] = await Promise.all([
       getEmployeeBalancesByFY(supabase, fyStartYear),
-      selectAllRows<{ employee_id: string; carry_forward_days: number; encashment_days: number; lapsed_days: number }>((from, to) =>
-        db.from('leave_year_settlements').select('employee_id, carry_forward_days, encashment_days, lapsed_days')
-          .eq('old_fy_start_year', fyStartYear).order('employee_id').range(from, to)),
+      selectAllRows<PostedAnnualSettlement>((from, to) =>
+        db.from('leave_year_settlements').select('employee_id, carry_forward_days, encashment_days, lapsed_days, employee:employees!inner(full_name, employee_code, department, office)')
+          .eq('old_fy_start_year', fyStartYear).order('employee_id').range(from, to).returns<PostedAnnualSettlement[]>()),
     ]);
 
     if (balanceError || postedError) {
-      return NextResponse.json({ error: (balanceError ?? postedError)?.message }, { status: 500 });
+      return NextResponse.json({ error: reportPublicError((balanceError ?? postedError), "app/api/leave/admin/reports/year-end-settlement") }, { status: 500 });
     }
     const postedByEmployee = new Map((posted ?? []).map((row) => [row.employee_id, row]));
 
@@ -40,14 +41,14 @@ export async function GET(req: NextRequest) {
     // 2. First up to 7 days -> Carried Forward to next FY as opening PL
     // 3. Next up to 7 days (days 8-14) -> Encashed via Payroll payout
     // 4. Remainder (> 14 days) -> Lapsed / Trash
-    const employees = (rows || []).map((emp) => {
-      const sl = Math.max(0, Number((emp.SL ?? 0).toFixed(2)));
-      const cl = Math.max(0, Number((emp.CL ?? 0).toFixed(2)));
-      const pl = Math.max(0, Number((emp.PL ?? 0).toFixed(2)));
+    const employees = getAnnualSettlementReportEmployees(rows, posted ?? []).map((emp) => {
+      const sl = emp.SL == null ? null : Math.max(0, Number(emp.SL.toFixed(2)));
+      const cl = emp.CL == null ? null : Math.max(0, Number(emp.CL.toFixed(2)));
+      const pl = emp.PL == null ? null : Math.max(0, Number(emp.PL.toFixed(2)));
       const settled = postedByEmployee.get(emp.employeeId);
       const totalPool = settled
         ? Number(settled.carry_forward_days) + Number(settled.encashment_days) + Number(settled.lapsed_days)
-        : Number((sl + cl + pl).toFixed(2));
+        : Number(((sl ?? 0) + (cl ?? 0) + (pl ?? 0)).toFixed(2));
 
       const carryForward = settled ? Number(settled.carry_forward_days) : Number(Math.min(totalPool, 7).toFixed(2));
       const encashment = settled ? Number(settled.encashment_days) : Number(Math.min(Math.max(totalPool - 7, 0), 7).toFixed(2));
@@ -103,7 +104,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('Error calculating year-end settlement:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(err.message || 'Internal server error', "app/api/leave/admin/reports/year-end-settlement") }, { status: 500 });
   }
 }
 
@@ -145,6 +146,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('Error executing annual leave reset:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(err.message || 'Internal server error', "app/api/leave/admin/reports/year-end-settlement") }, { status: 500 });
   }
 }
