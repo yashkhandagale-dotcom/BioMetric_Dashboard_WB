@@ -5,7 +5,8 @@ import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getLwpDaysForEmployees } from '@/lib/leaveSupabase/lwpDayCount';
 import { getSavedFnFPayrollDays } from '@/lib/leaveSupabase/fnfCalculator';
-import { getAttendanceExceptionsRange } from '@/lib/attendanceExceptions';
+import { buildHolidayLookup, getAttendanceExceptionsRange, selectAllRows } from '@/lib/attendanceExceptions';
+import { getMissingPayrollAttendance } from '@/lib/payrollAttendanceCoverage';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
 import { getJoiningMonthPay, netPayDays } from '@/lib/leaveSupabase/newJoinerPay';
@@ -92,39 +93,6 @@ async function handleReport(req: NextRequest) {
 
   const supabase = await createLeaveClient();
 
-  // 1. Verify biometric attendance has been uploaded for this period.
-  // Downloading payable days without attendance data is prohibited to prevent payroll discrepancy.
-  const [{ count: attendanceRecordsCount }, { count: uploadedMonthsCount }] = await Promise.all([
-    supabase
-      .from('attendance_records')
-      .select('id', { count: 'exact', head: true })
-      .gte('date', lwpWindowStart)
-      .lte('date', monthEndISO),
-    supabase
-      .from('uploaded_months')
-      .select('key', { count: 'exact', head: true })
-      .eq('year', String(year))
-      .in('month', [String(month), String(month - 1)]),
-  ]);
-
-  const hasAttendance = (attendanceRecordsCount ?? 0) > 0 || (uploadedMonthsCount ?? 0) > 0;
-  const allowUnreconciledPreview = searchParams.get('allowUnreconciledPreview') === 'true';
-
-  if (!hasAttendance && !allowUnreconciledPreview) {
-    return NextResponse.json(
-      {
-        error: `Biometric attendance has not been uploaded for ${MONTH_NAMES[month - 1]} ${year} (${lwpWindowStart} to ${lwpWindowEnd}). Downloading payable days without attendance is blocked to prevent payroll discrepancy. Please upload the monthly biometric attendance file first.`,
-        hasAttendance: false,
-        attendanceRecordsCount: 0,
-        year,
-        month,
-        monthLabel: `${MONTH_NAMES[month - 1]} ${year}`,
-        lwpWindow: { start: lwpWindowStart, end: lwpWindowEnd },
-      },
-      { status: 400 }
-    );
-  }
-
   // 2. Fetch non-deleted employees
   const { data: employees, error: empErr } = await supabase
     .from('employees')
@@ -142,7 +110,7 @@ async function handleReport(req: NextRequest) {
   const { data: fnfRows, error: fnfError } = await supabase
     .from('fnf_calculations')
     .select('employee_id, last_working_day, payable_days, calculation_detail')
-    .gte('last_working_day', lwpWindowStart)
+    .gte('last_working_day', monthStartISO)
     .lte('last_working_day', monthEndISO)
     .order('calculated_at', { ascending: false })
     .order('id', { ascending: false });
@@ -183,7 +151,7 @@ async function handleReport(req: NextRequest) {
 
       // Only include exited employee if their exit date / last working day falls in this pay cycle
       const exitDate = emp.date_of_exit || fnfMap.get(emp.id)?.last_working_day;
-      if (exitDate && (exitDate < lwpWindowStart || exitDate > monthEndISO)) {
+      if (exitDate && (exitDate < monthStartISO || exitDate > monthEndISO)) {
         continue; // Exited prior to this cycle or far in the future
       }
       eligibleEmployees.push({ emp, category: 'FF_EXITED' });
@@ -192,6 +160,40 @@ async function handleReport(req: NextRequest) {
     } else {
       eligibleEmployees.push({ emp, category: 'ONBOARD' });
     }
+  }
+
+  const years = [...new Set([lwpWindowStart.slice(0, 4), lwpWindowEnd.slice(0, 4)])];
+  const [attendance, holidays] = await Promise.all([
+    selectAllRows<{ office_code: string; date: string }>((from, to) =>
+      supabase.from('attendance_records').select('office_code,date')
+        .gte('date', lwpWindowStart).lte('date', lwpWindowEnd).order('id').range(from, to)),
+    selectAllRows<{ office_code: string; date: string }>((from, to) =>
+      supabase.from('custom_holidays').select('office_code,date')
+        .gte('date', lwpWindowStart).lte('date', lwpWindowEnd).order('id').range(from, to)),
+  ]);
+  const coverageError = attendance.error ?? holidays.error;
+  if (coverageError) {
+    return NextResponse.json({ error: reportPublicError(coverageError, 'verify payroll attendance', 'Could not verify attendance for this payroll cycle.') }, { status: 500 });
+  }
+  const attendanceEmployees = eligibleEmployees.filter(({ emp, category }) =>
+    category !== 'FF_EXITED' || !fnfMap.has(emp.id));
+  const ranges = attendanceEmployees.map(({ emp }) => ({
+    office: emp.office ?? 'WonderBiz',
+    start: emp.date_of_joining && emp.date_of_joining > lwpWindowStart ? emp.date_of_joining : lwpWindowStart,
+    end: emp.date_of_exit && emp.date_of_exit < lwpWindowEnd ? emp.date_of_exit : lwpWindowEnd,
+  }));
+  const holidayLookup = buildHolidayLookup(attendanceEmployees.map(({ emp }) => ({ office: emp.office ?? 'WonderBiz' })), years, holidays.data);
+  const missingAttendance = getMissingPayrollAttendance(ranges, attendance.data, holidayLookup);
+  const attendanceRecordsCount = attendance.data.length;
+  const hasAttendance = missingAttendance.length === 0;
+  if (!hasAttendance && searchParams.get('allowUnreconciledPreview') !== 'true') {
+    const examples = missingAttendance.slice(0, 5).join(', ');
+    return NextResponse.json({
+      error: `Attendance is missing for ${missingAttendance.length} office work date(s), including ${examples}. Upload the missing attendance before exporting.`,
+      hasAttendance, attendanceRecordsCount, year, month,
+      monthLabel: MONTH_NAMES[month - 1] + ' ' + year,
+      lwpWindow: { start: lwpWindowStart, end: lwpWindowEnd },
+    }, { status: 400 });
   }
 
   // 4. Batch count approved LWP days in [lwpWindowStart, lwpWindowEnd]
@@ -207,7 +209,7 @@ async function handleReport(req: NextRequest) {
   );
 
   if (lwpErr) {
-    return NextResponse.json({ error: reportPublicError(lwpErr, "app/api/leave/admin/reports/payable-days") }, { status: 500 });
+    return NextResponse.json({ error: reportPublicError(lwpErr, 'verify payroll LWP', 'Could not verify LWP deductions. Review requests that cross the payroll cutoff before exporting.') }, { status: 500 });
   }
 
   // 4b. Detect unmarked/unapplied absences directly from biometric attendance exceptions in [lwpWindowStart, lwpWindowEnd]
@@ -360,7 +362,7 @@ async function handleReport(req: NextRequest) {
     month,
     monthLabel: `${MONTH_NAMES[month - 1]} ${year}`,
     hasAttendance,
-    attendanceRecordsCount: attendanceRecordsCount ?? 0,
+    attendanceRecordsCount,
     standardBaseDays: STANDARD_MONTH_BASE,
     daysInMonth,
     lwpWindow: {

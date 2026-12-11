@@ -325,7 +325,7 @@ function classifyEmployeeDay(
 }
 
 export function buildHolidayLookup(
-  employees: EmployeeRow[],
+  employees: Pick<EmployeeRow, 'office'>[],
   years: string[],
   customHolidays: { office_code: string; date: string }[]
 ): Map<string, Set<string>> {

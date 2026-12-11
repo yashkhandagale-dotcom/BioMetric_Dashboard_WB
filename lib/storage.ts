@@ -234,7 +234,11 @@ export async function saveRecords(
     const { error } = await supabase
       .from('attendance_records')
       .upsert(batch, { onConflict: 'employee_code,date,office_code' });
-    if (error) throw error;
+    invalidateMonthRecordsCache();
+    if (error) {
+      console.error('Attendance batch could not be saved', error);
+      throw new Error(`Attendance upload stopped after ${i} of ${rows.length} records were saved for this month. You can retry the file.`);
+    }
   }
 
   // Auto-onboard any employee_code from this CSV that doesn't already exist
@@ -592,7 +596,11 @@ export async function importAllData(backup: BackupFile): Promise<{ imported: num
     for (let i = 0; i < rows.length; i += UPSERT_BATCH_SIZE) {
       const batch = rows.slice(i, i + UPSERT_BATCH_SIZE);
       const { error } = await supabase.from(table).upsert(batch, { onConflict: conflictKey });
-      if (error) throw error;
+      invalidateMonthRecordsCache();
+      if (error) {
+        console.error('Backup batch could not be restored', error);
+        throw new Error(`Restore stopped after ${imported} records were saved. You can retry the same backup.`);
+      }
       imported += batch.length;
     }
   }

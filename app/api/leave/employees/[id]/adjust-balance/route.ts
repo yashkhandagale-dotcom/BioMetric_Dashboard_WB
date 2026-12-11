@@ -43,8 +43,8 @@ export async function POST(
     );
   }
 
-  const deltaNum = typeof delta === 'number' ? delta : parseFloat(delta);
-  if (isNaN(deltaNum) || deltaNum === 0) {
+  const deltaNum = typeof delta === 'number' || typeof delta === 'string' ? Number(delta) : NaN;
+  if (!Number.isFinite(deltaNum) || deltaNum === 0) {
     return NextResponse.json({ error: 'Delta must be a non-zero number (+ to add, - to deduct).' }, { status: 400 });
   }
 
@@ -81,7 +81,6 @@ export async function POST(
 
   const fyStartYear = getFYStartYear();
 
-  // Try calling the stored procedure fn_adjust_balance_manual first
   const { error: rpcError } = await service.rpc('fn_adjust_balance_manual', {
     p_employee_id: employeeId,
     p_leave_type_code: codeUpper,
@@ -91,90 +90,16 @@ export async function POST(
     p_created_by: requester.id,
   });
 
-  if (!rpcError) {
-    return NextResponse.json({
-      success: true,
-      message: `Successfully adjusted ${codeUpper} balance by ${deltaNum > 0 ? `+${deltaNum}` : deltaNum} for ${employee.full_name}.`,
-      employeeId,
-      leaveTypeCode: codeUpper,
-      delta: deltaNum,
-      fyStartYear,
-    });
-  }
-
-  // Fallback to direct table mutation if RPC is unavailable or returns an error
-  // 1. Fetch or create leave_balances row
-  let { data: balance, error: balFetchErr } = await service
-    .from('leave_balances')
-    .select('id, opening_balance, accrued, manual_adjustment, used, closing_balance')
-    .eq('employee_id', employeeId)
-    .eq('leave_type_id', leaveType.id)
-    .eq('fy_start_year', fyStartYear)
-    .maybeSingle();
-
-  if (balFetchErr) {
-    return NextResponse.json({ error: reportPublicError(`Failed to fetch balance: ${balFetchErr.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
-  }
-
-  if (!balance) {
-    // Seed initial balance row if not present
-    const { data: newBalance, error: insertErr } = await service
-      .from('leave_balances')
-      .insert({
-        employee_id: employeeId,
-        leave_type_id: leaveType.id,
-        fy_start_year: fyStartYear,
-        opening_balance: 0,
-        accrued: 0,
-        manual_adjustment: deltaNum,
-        used: 0,
-      })
-      .select('id, opening_balance, accrued, manual_adjustment, used, closing_balance')
-      .single();
-
-    if (insertErr || !newBalance) {
-      return NextResponse.json({ error: reportPublicError(`Failed to create balance row: ${insertErr?.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
-    }
-    balance = newBalance;
-  } else {
-    const updatedManual = (Number(balance.manual_adjustment) || 0) + deltaNum;
-
-    const { data: updatedBal, error: updateErr } = await service
-      .from('leave_balances')
-      .update({
-        manual_adjustment: updatedManual,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', balance.id)
-      .select('id, opening_balance, accrued, manual_adjustment, used, closing_balance')
-      .single();
-
-    if (updateErr || !updatedBal) {
-      return NextResponse.json({ error: reportPublicError(`Failed to update balance: ${updateErr?.message}`, "app/api/leave/employees/[id]/adjust-balance") }, { status: 400 });
-    }
-    balance = updatedBal;
-  }
-
-  // 2. Insert audit record into balance_transactions
-  const { error: txErr } = await service.from('balance_transactions').insert({
-    leave_balance_id: balance.id,
-    delta: deltaNum,
-    reason: 'hr_manual_adjustment',
-    created_by: requester.id,
-    note: reason.trim(),
-  });
-
-  if (txErr) {
-    console.error('Failed to insert balance_transactions audit record:', txErr);
+  if (rpcError) {
+    return NextResponse.json({ error: reportPublicError(rpcError, 'adjust leave balance') }, { status: 500 });
   }
 
   return NextResponse.json({
     success: true,
-    message: `Successfully adjusted ${codeUpper} balance by ${deltaNum > 0 ? `+${deltaNum}` : deltaNum} for ${employee.full_name}.`,
+    message: `Successfully adjusted ${codeUpper} balance by ${deltaNum > 0 ? '+' : ''}${deltaNum} for ${employee.full_name}.`,
     employeeId,
     leaveTypeCode: codeUpper,
     delta: deltaNum,
     fyStartYear,
-    closingBalance: balance.closing_balance,
   });
 }

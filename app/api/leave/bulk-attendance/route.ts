@@ -367,7 +367,7 @@ export async function POST(req: NextRequest) {
 
     if (insertError) {
       return NextResponse.json(
-        { error: reportPublicError(`Failed to save attendance records: ${insertError.message}`, "app/api/leave/bulk-attendance") },
+        { error: reportPublicError(insertError, 'save bulk attendance', `Attendance update stopped after ${writtenCount} of ${validRecords.length} records were saved. You can retry the same selection.`), written: writtenCount },
         { status: 500 }
       );
     }

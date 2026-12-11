@@ -1,16 +1,20 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { getHolidayDateSet, isNonWorkingDay } from '../workingDaysCalculator';
+import { selectAllRows } from '../attendanceExceptions';
 
 /**
  * Calculates the number of leave days in a request that fall within
  * [windowStartStr, windowEndStr] inclusive.
- * Handles single-day (full/half) and multi-day spans proportionally.
+ * A partial window needs the request's actual day weights when its
+ * approved duration differs from the length of its calendar span.
  */
 export function countDaysInWindow(
   startDateStr: string,
   endDateStr: string,
   totalDays: number,
   windowStartStr: string,
-  windowEndStr: string
+  windowEndStr: string,
+  dateWeights?: ReadonlyMap<string, number>,
 ): number {
   if (startDateStr > windowEndStr || endDateStr < windowStartStr) return 0;
 
@@ -27,19 +31,64 @@ export function countDaysInWindow(
     return totalDays;
   }
 
-  // Multi-day request overlapping window boundaries:
-  // Proportion of calendar days within the clamped window
-  const start = new Date(`${startDateStr}T00:00:00Z`);
-  const end = new Date(`${endDateStr}T00:00:00Z`);
-  const totalCalendarDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
-  if (totalCalendarDays <= 0) return 0;
+  const dates = datesInRange(startDateStr, endDateStr);
+  if (dateWeights && dates.reduce((sum, date) => sum + (dateWeights.get(date) ?? 0), 0) === totalDays) {
+    return dates.reduce((sum, date) => date >= windowStartStr && date <= windowEndStr
+      ? sum + (dateWeights.get(date) ?? 0) : sum, 0);
+  }
+  if (totalDays === dates.length) return dates.filter(date => date >= windowStartStr && date <= windowEndStr).length;
+  throw new Error('A leave without pay request crosses the payroll cutoff and its dates need review.');
+}
 
-  const effStart = startDateStr < windowStartStr ? new Date(`${windowStartStr}T00:00:00Z`) : start;
-  const effEnd = endDateStr > windowEndStr ? new Date(`${windowEndStr}T00:00:00Z`) : end;
-  const overlapCalendarDays = Math.max(0, Math.round((effEnd.getTime() - effStart.getTime()) / 86400000) + 1);
+function datesInRange(start: string, end: string) {
+  const dates: string[] = [];
+  for (let day = Date.parse(start); day <= Date.parse(end); day += 86_400_000) {
+    dates.push(new Date(day).toISOString().slice(0, 10));
+  }
+  return dates;
+}
 
-  const proportionalDays = totalDays * (overlapCalendarDays / totalCalendarDays);
-  return Math.round(proportionalDays * 100) / 100;
+type LwpRow = {
+  total_days: number;
+  start_date: string;
+  end_date: string;
+  employee_id: string;
+  employee: { office: string; employee_code: string };
+};
+
+const LWP_COLUMNS = 'employee_id,total_days,start_date,end_date,leave_types!inner(code),employee:employees!leave_requests_employee_id_fkey!inner(office,employee_code)';
+
+async function countRequest(db: SupabaseClient, row: LwpRow, start: string, end: string) {
+  const total = Number(row.total_days);
+  const dates = datesInRange(row.start_date, row.end_date);
+  if (row.start_date > end || row.end_date < start || (row.start_date >= start && row.end_date <= end)
+    || total === dates.length) return countDaysInWindow(row.start_date, row.end_date, total, start, end);
+
+  const { office, employee_code } = row.employee;
+  const [holidays, punches] = await Promise.all([
+    selectAllRows<{ date: string }>((from, to) => db.from('custom_holidays').select('date').eq('office_code', office)
+      .gte('date', row.start_date).lte('date', row.end_date).order('id').range(from, to)),
+    selectAllRows<{ date: string; status: string | null; duration: string | null }>((from, to) =>
+      db.from('attendance_records').select('date,status,duration').eq('employee_code', employee_code)
+        .gte('date', row.start_date).lte('date', row.end_date).order('updated_at', { ascending: false }).order('id').range(from, to)),
+  ]);
+  if (holidays.error || punches.error) throw new Error('Could not verify the dates of a leave without pay request.');
+  const holidaySet = getHolidayDateSet(office, [...new Set(dates.map(date => Number(date.slice(0, 4))))]);
+  for (const holiday of holidays.data) holidaySet.add(holiday.date);
+  const workingDates = dates.filter(date => !isNonWorkingDay(date, office, holidaySet));
+  const byDate = new Map([...punches.data].reverse().map(punch => [punch.date, punch]));
+  const weights = new Map(workingDates.map(date => [date, 1]));
+  if (workingDates.length !== total) {
+    for (const date of workingDates) {
+      const punch = byDate.get(date);
+      if (!punch?.status?.toLowerCase().includes('present') || punch.status.toLowerCase().includes('absent')
+        || !punch.duration || !/^\d+:\d{1,2}$/.test(punch.duration)) continue;
+      const [hours, minutes] = punch.duration.split(':').map(Number);
+      const duration = hours * 60 + minutes;
+      if (duration > 0 && duration <= 300) weights.set(date, 0.5);
+    }
+  }
+  return countDaysInWindow(row.start_date, row.end_date, total, start, end, weights);
 }
 
 /**
@@ -52,23 +101,8 @@ export async function getLwpDaysForEmployee(
   windowStart: string,
   windowEnd: string
 ): Promise<{ count: number; error: string | null }> {
-  const { data: rows, error } = await supabase
-    .from('leave_requests')
-    .select('total_days, start_date, end_date, is_half_day, leave_types!inner(code)')
-    .eq('employee_id', employeeId)
-    .eq('leave_types.code', 'LWP')
-    .in('status', ['approved', 'auto_lwp'])
-    .lte('start_date', windowEnd)
-    .gte('end_date', windowStart);
-
-  if (error) return { count: 0, error: error.message };
-
-  let count = 0;
-  for (const r of rows ?? []) {
-    count += countDaysInWindow(r.start_date, r.end_date, Number(r.total_days), windowStart, windowEnd);
-  }
-
-  return { count: Math.round(count * 100) / 100, error: null };
+  const { countMap, error } = await getLwpDaysForEmployees(supabase, [employeeId], windowStart, windowEnd);
+  return { count: countMap.get(employeeId) ?? 0, error };
 }
 
 /**
@@ -87,14 +121,14 @@ export async function getLwpDaysForEmployees(
 
   if (employeeIds.length === 0) return { countMap, error: null };
 
-  const { data: rows, error } = await supabase
+  const { data: rows, error } = await selectAllRows<LwpRow>((from, to) => supabase
     .from('leave_requests')
-    .select('employee_id, total_days, start_date, end_date, is_half_day, leave_types!inner(code)')
+    .select(LWP_COLUMNS)
     .in('employee_id', employeeIds)
     .eq('leave_types.code', 'LWP')
     .in('status', ['approved', 'auto_lwp'])
     .lte('start_date', windowEnd)
-    .gte('end_date', windowStart);
+    .gte('end_date', windowStart).order('id').range(from, to).returns<LwpRow[]>());
 
   if (error) return { countMap, error: error.message };
 
@@ -102,7 +136,12 @@ export async function getLwpDaysForEmployees(
     const joiningDate = joiningDates?.get(r.employee_id);
     const start = joiningDate && joiningDate > windowStart ? joiningDate : windowStart;
     if (start > windowEnd) continue;
-    const days = countDaysInWindow(r.start_date, r.end_date, Number(r.total_days), start, windowEnd);
+    let days: number;
+    try {
+      days = await countRequest(supabase, r, start, windowEnd);
+    } catch (error) {
+      return { countMap, error: error instanceof Error ? error.message : 'Could not verify leave without pay dates.' };
+    }
     const prev = countMap.get(r.employee_id) ?? 0;
     countMap.set(r.employee_id, Math.round((prev + days) * 100) / 100);
   }

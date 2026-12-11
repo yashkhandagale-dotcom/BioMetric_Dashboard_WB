@@ -591,7 +591,7 @@ export default function PayableDaysReportPage() {
               onClick={() => void exportFreshReport('excel')}
               disabled={exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-              title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download formatted Excel sheet'}
+              title={reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download formatted Excel sheet'}
             >
               <FileSpreadsheet size={15} />
               {exporting ? 'Refreshing…' : 'Export Excel'}
@@ -601,7 +601,7 @@ export default function PayableDaysReportPage() {
               onClick={() => void exportFreshReport('csv')}
               disabled={exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-              title={reportData?.hasAttendance === false ? 'Cannot download: Biometric attendance not uploaded for this month' : 'Download CSV'}
+              title={reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download CSV'}
             >
               <Download size={15} />
               {exporting ? 'Refreshing…' : 'Export CSV'}

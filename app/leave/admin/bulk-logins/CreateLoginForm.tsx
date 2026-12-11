@@ -70,7 +70,7 @@ export default function CreateLoginForm() {
       const text = await res.text();
       const data = text ? JSON.parse(text) : {};
       setSubmitting(false);
-      if (!res.ok) {
+      if (!res.ok || data.error) {
         setError(data.error || `Failed (${res.status}).`);
         return;
       }

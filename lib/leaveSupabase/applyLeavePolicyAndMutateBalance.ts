@@ -6,7 +6,6 @@ import { checkCombiningLeaves, getAutoLwpConversionReason, EmployeeForConversion
 import { getLeavePolicyConfig } from './leaveConfig';
 import { notifyLeaveEvent } from './notifyLeaveEvent';
 import { getEmployeeBalancesByFY } from './getEmployeeBalances';
-import { reconcileLeaveRequestAgainstAttendance } from './reconcileLeaveAttendance';
 import { getLeaveOverlapWarning } from './leaveOverlap';
 import { getIndiaLeaveFY } from './fyHelpers';
 import { isDuplicateLeaveError } from '../publicErrors';
@@ -585,9 +584,18 @@ async function createAndMaybeApprove(
   const write = editing
     ? service.from('leave_requests').update({ ...values, updated_at: new Date().toISOString() })
       .eq('id', editing).eq('employee_id', employeeId).eq('status', 'pending').eq('source', 'employee_apply')
-    : service.from('leave_requests').insert(values);
-  if (editing && params.expectedEditUpdatedAt) write.eq('updated_at', params.expectedEditUpdatedAt);
-  const { data: created, error: insertError } = await write.select().maybeSingle();
+    : initialStatus === 'pending' ? service.from('leave_requests').insert(values) : null;
+  if (write && editing && params.expectedEditUpdatedAt) write.eq('updated_at', params.expectedEditUpdatedAt);
+  const result = write
+    ? await write.select().maybeSingle()
+    : await service.rpc('fn_record_terminal_leave', {
+      p_values: values,
+      p_actor: actingEmployeeId ?? null,
+      p_approver_role: params.approverRole ?? 'hr',
+      p_check_attendance: true,
+    });
+  const { error: insertError } = result;
+  const created = write ? result.data : result.data?.request;
   if (insertError || !created) {
     return {
       requestId: null,
@@ -623,47 +631,13 @@ async function createAndMaybeApprove(
     };
   }
 
-  // Reconcile biometric attendance BEFORE debiting the balance. This is
-  // important when the employee has exactly enough balance for the actual
-  // attendance-adjusted leave (e.g. 2.5 days), but not enough for the raw
-  // 3-day range entered by HR.
-  const attendanceReconciliation = await reconcileLeaveRequestAgainstAttendance(service, created.id);
-  if (!attendanceReconciliation.ok) {
-    reportPublicError(attendanceReconciliation.error, 'reconcile recorded leave with attendance');
+  if (!result.data?.attendanceChecked) {
     policyNotes.push('Attendance could not be checked automatically. Review the attendance before processing payroll.');
-  } else if (attendanceReconciliation.adjusted) {
-    policyNotes.push(`Biometric attendance adjusted this leave from ${attendanceReconciliation.previousTotal} to ${attendanceReconciliation.totalDays} day(s). Short-day date(s): ${attendanceReconciliation.shortDates.join(', ')}.`);
+  } else if (Number(created.total_days) !== totalDays) {
+    policyNotes.push(`Biometric attendance adjusted this leave from ${totalDays} to ${created.total_days} day(s).`);
   }
-
-  // The debit checks the balance for the attendance-adjusted duration.
   const finalLeaveType = leaveTypeForInsert;
   const convertedToLwp = autoLwpTypeRow !== null;
-
-  const { error: debitError } = await service.rpc('fn_debit_leave_on_approval', {
-    p_leave_request_id: created.id,
-  });
-  if (debitError) {
-    await service.from('leave_requests').delete().eq('id', created.id);
-    return {
-      requestId: null,
-      violation: { type: 'debit_failed', reason: debitError.message },
-      convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
-    };
-  }
-
-  // S1-3: synthetic approval_steps row so the audit trail reads
-  // consistently even though no real lead -> manager -> HR chain ran.
-  if (actingEmployeeId) {
-    await service.from('approval_steps').insert({
-      leave_request_id: created.id,
-      approver_id: actingEmployeeId,
-      approver_role: params.approverRole ?? 'hr',
-      sequence_order: 1,
-      status: 'approved',
-      comment: 'Recorded directly by HR (hr_manual) — no approval chain run.',
-      acted_on: new Date().toISOString(),
-    });
-  }
 
   await notifyLeaveEvent(service, {
     type: 'approved',
@@ -683,10 +657,8 @@ async function createAndMaybeApprove(
     requestId: created.id,
     convertedToLwp,
     policyNotes,
-    totalDays: attendanceReconciliation.ok ? attendanceReconciliation.totalDays : totalDays,
-    leaveRequest: attendanceReconciliation.adjusted
-      ? { ...created, total_days: attendanceReconciliation.totalDays, leave_type_id: finalLeaveType.id }
-      : { ...created, leave_type_id: finalLeaveType.id },
+    totalDays: Number(created.total_days),
+    leaveRequest: { ...created, leave_type_id: finalLeaveType.id },
   };
 }
 
@@ -921,9 +893,8 @@ export async function createSystemAutoLwpRequest(
   const { id: lwpTypeId, error: typeError } = await getLwpLeaveTypeId(service);
   if (!lwpTypeId) return { requestId: null, error: typeError };
 
-  const { data: created, error: insertError } = await service
-    .from('leave_requests')
-    .insert({
+  const { data, error: insertError } = await service.rpc('fn_record_terminal_leave', {
+    p_values: {
       employee_id: input.employeeId,
       leave_type_id: lwpTypeId,
       start_date: input.date,
@@ -936,19 +907,14 @@ export async function createSystemAutoLwpRequest(
       source: 'hr_manual', // DB constraint only knows employee_apply/hr_manual (see header comment) — a system-generated entry is closest in spirit to an HR-side write
       is_lwp_override: true,
       lwp_override_reason: input.reason,
-    })
-    .select('id')
-    .single();
+    },
+    p_actor: null,
+    p_approver_role: 'hr',
+    p_check_attendance: false,
+  });
+  const created = data?.request;
   if (insertError || !created) {
     return { requestId: null, error: insertError?.message ?? 'Could not create the auto-LWP request.' };
-  }
-
-  const { error: debitError } = await service.rpc('fn_debit_leave_on_approval', { p_leave_request_id: created.id });
-  if (debitError) {
-    // Roll back rather than leave an un-debited auto_lwp row sitting
-    // around looking terminal when it isn't.
-    await service.from('leave_requests').delete().eq('id', created.id);
-    return { requestId: null, error: `Could not debit LWP balance: ${debitError.message}` };
   }
 
   await notifyLeaveEvent(service, {

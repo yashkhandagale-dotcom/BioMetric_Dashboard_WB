@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getUncoveredAbsence } from '../lib/attendanceExceptions.ts';
-import { getSavedFnFPayrollDays } from '../lib/leaveSupabase/fnfCalculator.ts';
+import { computePayableDays, getSavedFnFPayrollDays } from '../lib/leaveSupabase/fnfCalculator.ts';
 import { getAnnualSettlementReportEmployees } from '../lib/leaveSupabase/annualSettlement.ts';
+import { countDaysInWindow } from '../lib/leaveSupabase/lwpDayCount.ts';
+import { getMissingPayrollAttendance } from '../lib/payrollAttendanceCoverage.ts';
 
 const am = { is_half_day: true, half_day_session: 'AM' };
 const pm = { is_half_day: true, half_day_session: 'PM' };
@@ -23,6 +25,33 @@ test('saved Full & Final figures reconcile without adding live attendance deduct
   const expected = { grossDays: 17, payableDays: 15, lwpDays: 2, unmarkedAbsentDays: 0, deductedDays: 2 };
   assert.deepEqual(getSavedFnFPayrollDays(saved, 30), expected);
   assert.deepEqual(getSavedFnFPayrollDays({ ...saved, calculation_detail: { days: { grossDays: 17 } } }, 30), expected);
+});
+
+test('new Full & Final calculations use the 30-day cap and preserve half-day deductions', () => {
+  assert.equal(computePayableDays('2026-12-31', 0).payableDays, 30);
+  assert.equal(computePayableDays('2026-12-17', 0.5).payableDays, 16.5);
+  assert.equal(computePayableDays('2026-12-28', 0).lwpWindowEnd, '2026-12-24');
+});
+
+test('LWP follows the actual date and duration on either side of March 24', () => {
+  const dates = new Map([['2026-03-23', 0.5], ['2026-03-24', 0.5], ['2026-03-25', 1]]);
+  assert.equal(countDaysInWindow('2026-03-23', '2026-03-25', 2, '2026-02-25', '2026-03-24', dates), 1);
+  assert.equal(countDaysInWindow('2026-03-23', '2026-03-25', 2, '2026-03-25', '2026-04-24', dates), 1);
+  assert.equal(countDaysInWindow('2026-03-23', '2026-03-25', 3, '2026-02-25', '2026-03-24'), 2);
+  assert.throws(() => countDaysInWindow('2026-03-23', '2026-03-25', 2, '2026-02-25', '2026-03-24'), /dates need review/);
+});
+
+test('partial uploads and another office cannot satisfy required payroll work dates', () => {
+  const ranges = [
+    { office: 'MUM', start: '2026-12-10', end: '2026-12-14' },
+    { office: 'PUN', start: '2026-12-11', end: '2026-12-14' },
+  ];
+  const holidays = new Map([['PUN', new Set(['2026-12-14'])], ['MUM', new Set()]]);
+  const uploaded = [{ office_code: 'mum', date: '2026-12-10' }, { office_code: 'MUM', date: '2026-12-11' }];
+  assert.deepEqual(getMissingPayrollAttendance(ranges, uploaded, holidays), ['MUM 2026-12-14', 'PUN 2026-12-11']);
+  assert.deepEqual(getMissingPayrollAttendance(ranges, [
+    ...uploaded, { office_code: 'MUM', date: '2026-12-14' }, { office_code: 'PUN', date: '2026-12-11' },
+  ], holidays), []);
 });
 
 test('posted settlements keep exited employees in the report without duplicating active employees', () => {

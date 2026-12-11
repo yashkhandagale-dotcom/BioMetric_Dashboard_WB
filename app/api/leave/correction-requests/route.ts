@@ -78,20 +78,6 @@ export async function POST(req: NextRequest) {
       ? 'There is already an open correction for this leave.'
       : 'Could not submit the leave correction.' }, { status: error.code === '23505' ? 409 : 500 });
   }
-  const { data: hr } = status === 'hr_review'
-    ? await db.from('employees').select('id').eq('role', 'hr_super_admin').eq('is_deleted', false)
-    : { data: [] };
-  const recipients = new Set([managerId, ...(hr ?? []).map(({ id }) => id)]);
-  const targetIds = [...recipients].filter((id): id is string => !!id && id !== employee.id);
-  if (targetIds.length) {
-    await db.from('notifications').insert(targetIds.map((recipient_employee_id) => ({
-      recipient_employee_id,
-      type: 'leave_submitted',
-      title: 'Leave correction requested',
-      body: `${employee.full_name} requested a correction to leave starting ${original.start_date}. Review it in Approvals.`,
-      leave_request_id: original.id,
-    })));
-  }
   return NextResponse.json({ status }, { status: 201 });
 }
 
@@ -144,22 +130,6 @@ export async function PATCH(req: NextRequest) {
     if (managerReview) update.eq('manager_id', employee.id);
     const { data, error } = await update.select('id').maybeSingle();
     if (error || !data) return NextResponse.json({ error: 'This correction changed. Refresh and try again.' }, { status: 409 });
-  }
-  const { data: hr } = decision === 'approve'
-    ? await db.from('employees').select('id').eq('role', 'hr_super_admin').eq('is_deleted', false)
-    : { data: [] };
-  const recipients = decision === 'approve' ? (hr ?? []).map(({ id: hrId }) => hrId) : [original.employee_id];
-  if (recipients.length) {
-    const message = decision === 'approve' ? 'An approved request for additional leave is ready for attendance verification.'
-      : decision === 'apply' ? `Your leave correction was applied by ${employee.full_name}.`
-        : `Your leave correction was declined by ${employee.full_name}. Reason: ${rejectionReason.trim()}`;
-    await db.from('notifications').insert(recipients.map((recipient_employee_id) => ({
-      recipient_employee_id,
-      type: decision === 'decline' ? 'leave_rejected' : 'leave_approved',
-      title: decision === 'approve' ? 'Leave correction ready for HR' : 'Leave correction update',
-      body: message,
-      leave_request_id: correction.leave_request_id,
-    })));
   }
   return NextResponse.json({ ok: true });
 }

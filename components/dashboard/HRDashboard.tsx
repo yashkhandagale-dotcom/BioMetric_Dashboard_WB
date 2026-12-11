@@ -445,6 +445,19 @@ export default function HRDashboard() {
   // mode: 'overwrite'  → upsert all records (updates existing rows)
   //       'new_only'   → skip records whose date is already covered by existing data
   async function importBatch(batch: PendingFile[], mode: 'overwrite' | 'new_only' = 'overwrite', existingRange?: { minDate: string; maxDate: string } | null) {
+    try {
+      await saveImportBatch(batch, mode, existingRange);
+    } catch (error) {
+      const message = error instanceof Error && error.message.startsWith('Attendance upload stopped after ')
+        ? error.message : 'Attendance import stopped. Earlier changes may have been saved. You can retry the file.';
+      console.error('Attendance import stopped', error);
+      setUploadedMonths(await getUploadedMonths().catch(() => uploadedMonths));
+      if (selectedMonthKey) setAllRecords(await getRecords(selectedMonthKey).catch(() => allRecords));
+      showToast('error', message);
+    }
+  }
+
+  async function saveImportBatch(batch: PendingFile[], mode: 'overwrite' | 'new_only', existingRange?: { minDate: string; maxDate: string } | null) {
     setConflictMonths(null);
     setImportPreview(null);
     setImportPreviewLoading(false);

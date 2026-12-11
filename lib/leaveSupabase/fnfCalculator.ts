@@ -82,7 +82,7 @@ export function getFnFWindows(lwd: string): {
   // 1st of the calendar month containing last_working_day
   const monthStartDate = new Date(Date.UTC(year, month, 1));
   const monthStart = toISODate(monthStartDate);
-  const grossDays = Math.round((lwdDate.getTime() - monthStartDate.getTime()) / 86400000) + 1;
+  const grossDays = Math.min(lwdDate.getUTCDate(), 30);
 
   // LWP window: 25th of the month before lwd's month -> min(24th of lwd's month, lwd)
   const lwpStartDate = new Date(Date.UTC(year, month - 1, 25));
