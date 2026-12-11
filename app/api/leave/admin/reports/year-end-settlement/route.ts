@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createLeaveClient } from '@/lib/leaveSupabase/server';
+import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
-import { getFYStartYear, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
+import { getIndiaLeaveFY, formatFYLabel, getEncashmentSalaryMonth } from '@/lib/leaveSupabase/fyHelpers';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
+import { settleAnnualLeave } from '@/lib/leaveSupabase/annualSettlement';
+import { selectAllRows } from '@/lib/attendanceExceptions';
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,18 +15,25 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const fyParam = searchParams.get('fyStartYear');
-    const fyStartYear = fyParam ? parseInt(fyParam, 10) : getFYStartYear();
+    const fyStartYear = fyParam ? parseInt(fyParam, 10) : getIndiaLeaveFY();
 
     if (isNaN(fyStartYear) || fyStartYear < 2000 || fyStartYear > 2100) {
       return NextResponse.json({ error: 'Invalid fyStartYear parameter' }, { status: 400 });
     }
 
     const supabase = await createLeaveClient();
-    const { rows, error: balanceError } = await getEmployeeBalancesByFY(supabase, fyStartYear);
+    const db = createLeaveServiceClient();
+    const [{ rows, error: balanceError }, { data: posted, error: postedError }] = await Promise.all([
+      getEmployeeBalancesByFY(supabase, fyStartYear),
+      selectAllRows<{ employee_id: string; carry_forward_days: number; encashment_days: number; lapsed_days: number }>((from, to) =>
+        db.from('leave_year_settlements').select('employee_id, carry_forward_days, encashment_days, lapsed_days')
+          .eq('old_fy_start_year', fyStartYear).order('employee_id').range(from, to)),
+    ]);
 
-    if (balanceError) {
-      return NextResponse.json({ error: balanceError.message }, { status: 500 });
+    if (balanceError || postedError) {
+      return NextResponse.json({ error: (balanceError ?? postedError)?.message }, { status: 500 });
     }
+    const postedByEmployee = new Map((posted ?? []).map((row) => [row.employee_id, row]));
 
     // Process pooled leave settlement calculation:
     // 1. Total Unused Pool = SL + CL + PL (all remaining leaves add up)
@@ -35,11 +44,14 @@ export async function GET(req: NextRequest) {
       const sl = Math.max(0, Number((emp.SL ?? 0).toFixed(2)));
       const cl = Math.max(0, Number((emp.CL ?? 0).toFixed(2)));
       const pl = Math.max(0, Number((emp.PL ?? 0).toFixed(2)));
-      const totalPool = Number((sl + cl + pl).toFixed(2));
+      const settled = postedByEmployee.get(emp.employeeId);
+      const totalPool = settled
+        ? Number(settled.carry_forward_days) + Number(settled.encashment_days) + Number(settled.lapsed_days)
+        : Number((sl + cl + pl).toFixed(2));
 
-      const carryForward = Number(Math.min(totalPool, 7).toFixed(2));
-      const encashment = Number(Math.min(Math.max(totalPool - 7, 0), 7).toFixed(2));
-      const lapsed = Number(Math.max(totalPool - 14, 0).toFixed(2));
+      const carryForward = settled ? Number(settled.carry_forward_days) : Number(Math.min(totalPool, 7).toFixed(2));
+      const encashment = settled ? Number(settled.encashment_days) : Number(Math.min(Math.max(totalPool - 7, 0), 7).toFixed(2));
+      const lapsed = settled ? Number(settled.lapsed_days) : Number(Math.max(totalPool - 14, 0).toFixed(2));
 
       return {
         employeeId: emp.employeeId,
@@ -84,6 +96,7 @@ export async function GET(req: NextRequest) {
       success: true,
       fyStartYear,
       fyLabel: formatFYLabel(fyStartYear),
+      salaryMonth: getEncashmentSalaryMonth(fyStartYear),
       policyRule: 'Combined Pooled Leaves (SL+CL+PL): Max 7d Carry-Forward, Next 7d Encashment, Remainder Lapsed',
       summary,
       employees,
@@ -103,46 +116,31 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => ({}));
     const { fyStartYear: inputFy, employeeIds } = body;
-    const fyStartYear = inputFy ? parseInt(inputFy, 10) : getFYStartYear();
+    const asOf = new Date();
+    const currentFY = getIndiaLeaveFY(asOf);
+    const fyStartYear = inputFy == null ? currentFY - 1 : Number(inputFy);
 
-    if (isNaN(fyStartYear)) {
+    if (!Number.isInteger(fyStartYear) || fyStartYear < 2000 || fyStartYear > 2100) {
       return NextResponse.json({ error: 'Invalid fyStartYear' }, { status: 400 });
     }
-
-    const supabase = await createLeaveClient();
-
-    // Determine target employees
-    let targetIds: string[] = [];
-    if (Array.isArray(employeeIds) && employeeIds.length > 0) {
-      targetIds = employeeIds;
-    } else {
-      const { rows } = await getEmployeeBalancesByFY(supabase, fyStartYear);
-      targetIds = (rows || []).map((r) => r.employeeId);
+    if (fyStartYear >= currentFY) {
+      return NextResponse.json({ error: `Rollover opens on March 25, ${fyStartYear + 1}.` }, { status: 409 });
     }
-
-    const results: { employeeId: string; success: boolean; error?: string }[] = [];
-
-    for (const empId of targetIds) {
-      const { error: rpcError } = await supabase.rpc('fn_annual_leave_reset', {
-        p_employee_id: empId,
-        p_old_fy_start_year: fyStartYear,
-      });
-
-      if (rpcError) {
-        results.push({ employeeId: empId, success: false, error: rpcError.message });
-      } else {
-        results.push({ employeeId: empId, success: true });
-      }
-    }
-
+    const results = await settleAnnualLeave(createLeaveServiceClient(), fyStartYear, asOf,
+      Array.isArray(employeeIds) && employeeIds.length > 0 ? employeeIds : undefined);
     const successCount = results.filter((r) => r.success).length;
     const failureCount = results.filter((r) => !r.success).length;
+    const postedCount = results.filter((r) => r.posted).length;
+    const confirmedCount = results.reduce((sum, r) => sum + r.confirmed, 0);
+    const reviewCount = results.reduce((sum, r) => sum + r.review, 0);
 
     return NextResponse.json({
       success: true,
-      message: `Annual rollover executed for FY ${formatFYLabel(fyStartYear)}: ${successCount} successful, ${failureCount} failed.`,
+      message: `${formatFYLabel(fyStartYear)} rollover · ${postedCount} settlements posted, ${confirmedCount} advance requests confirmed, ${reviewCount} sent for HR review, ${failureCount} failed.`,
       successCount,
       failureCount,
+      confirmedCount,
+      reviewCount,
       results,
     });
   } catch (err: any) {

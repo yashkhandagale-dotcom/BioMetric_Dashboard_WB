@@ -275,7 +275,13 @@ export function computeEmployeeKPIs(
     const effectiveLeaveType = getEffectiveLeaveType(r, leave);
     const isFullDayLeave = effectiveLeaveType && effectiveLeaveType !== 'half_day';
 
-    if (isFullDayLeave) {
+    if (leave?.mixedPaidUnpaid) {
+      if (leave.halfDayLeaveType === 'planned') plannedLeaveCount += 0.5;
+      else if (leave.halfDayLeaveType === 'casual') casualLeaveCount += 0.5;
+      else if (leave.halfDayLeaveType === 'sick') sickLeaveCount += 0.5;
+      lwpCount += 0.5;
+      unexplainedAbsentCount += 0.5;
+    } else if (isFullDayLeave) {
       if (effectiveLeaveType === 'planned') plannedLeaveCount++;
       else if (effectiveLeaveType === 'casual') casualLeaveCount++;
       else if (effectiveLeaveType === 'sick') sickLeaveCount++;
@@ -408,7 +414,12 @@ export function useDashboardData(
       const effectiveLeaveType = getEffectiveLeaveType(r, leave);
       const isFullDayLeave = effectiveLeaveType && effectiveLeaveType !== 'half_day';
 
-      if (isFullDayLeave) {
+      if (leave?.mixedPaidUnpaid) {
+        if (leave.halfDayLeaveType === 'planned') plannedLeaveCount += 0.5;
+        else if (leave.halfDayLeaveType === 'casual') casualLeaveCount += 0.5;
+        else if (leave.halfDayLeaveType === 'sick') sickLeaveCount += 0.5;
+        lwpCount += 0.5;
+      } else if (isFullDayLeave) {
         if (effectiveLeaveType === 'planned') {
           plannedLeaveCount++;
         } else if (effectiveLeaveType === 'casual') {
@@ -526,7 +537,13 @@ export function useDashboardData(
         // not counted as present or absent — skip straight to punch-count check below
       } else {
         emp.scheduledDays++;
-        if (isFullDayLeave) {
+        if (leave?.mixedPaidUnpaid) {
+          if (leave.halfDayLeaveType === 'planned') emp.plannedLeaveCount += 0.5;
+          else if (leave.halfDayLeaveType === 'casual') emp.casualLeaveCount += 0.5;
+          else if (leave.halfDayLeaveType === 'sick') emp.sickLeaveCount += 0.5;
+          emp.lwpCount += 0.5;
+          emp.absentDays++;
+        } else if (isFullDayLeave) {
           if (effectiveLeaveType === 'planned') emp.plannedLeaveCount++;
           else if (effectiveLeaveType === 'casual') emp.casualLeaveCount++;
           else if (effectiveLeaveType === 'sick') emp.sickLeaveCount++;

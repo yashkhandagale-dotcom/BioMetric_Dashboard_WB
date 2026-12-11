@@ -25,13 +25,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const body = await req.json().catch(() => ({}));
   const comment: string | undefined = body?.comment;
-  if (!comment || !comment.trim()) {
+  if (typeof comment !== 'string' || !comment.trim()) {
     return NextResponse.json({ error: 'A comment is required to reject a leave request' }, { status: 400 });
   }
 
   const { data: request } = await sessionClient
     .from('leave_requests')
-    .select('id, employee_id, employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id)')
+    .select('id, employee_id, updated_at, employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id)')
     .eq('id', id)
     .maybeSingle();
   if (!request) {
@@ -43,7 +43,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     reporting_lead_id: requestEmployee?.reporting_lead_id ?? null,
   });
 
-  const isEffectiveApprover = !!approverId && approverId === actingEmployee.id;
+  if (body.requestVersion !== undefined && body.requestVersion !== request.updated_at) {
+    return NextResponse.json({ error: 'This request was edited. Refresh and review it again.' }, { status: 409 });
+  }
+  const isEffectiveApprover = approverId === actingEmployee.id || requestEmployee?.reporting_lead_id === actingEmployee.id;
   const isHr = actingEmployee.role === 'hr_super_admin';
   let isManaged = false;
   if (!isEffectiveApprover && !isHr) {
@@ -65,6 +68,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     existingRequestId: id,
     actingEmployeeId: actingEmployee.id,
     rejectionComment: comment,
+    expectedUpdatedAt: request.updated_at,
+    approverRole: isHr ? 'hr' : actingEmployee.role === 'lead' ? 'lead' : 'manager',
   });
 
   if (result.violation) {

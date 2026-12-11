@@ -21,13 +21,19 @@ export type LeaveHistoryRow = {
   correctedByName?: string | null;
   correctionReason?: string | null;
   balanceAllocation?: Record<string, number> | null;
+  mixedLeaveGroupId?: string | null;
+  advancePlState?: 'reserved' | 'confirmed' | 'needs_review' | null;
+  mixedLeaveParts?: LeaveHistoryRow[];
+  lwpReason?: string | null;
+  pendingDetails?: { reason: string; actionPlan: string; requestVersion: string };
+  decision?: { status: string; at: string; by: string | null; reason: string | null };
   consolidatedIds?: string[];
   isConsolidated?: boolean;
   constituentCount?: number;
 };
 
 export function todayYMD(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 }
 
 export function initials(name: string): string {

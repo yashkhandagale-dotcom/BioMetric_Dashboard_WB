@@ -5,9 +5,9 @@ import { getPredefinedHolidays } from '../predefinedHolidays';
 import { getApprovedRegularisedDays, selectAllRows } from '../attendanceExceptions';
 import { loadScheduledCoverage, scheduledSessionForDate, workingHalfHasPunches } from '../scheduledWorkCoverage';
 import { createLeaveServiceClient } from './server';
-import { mapTrackerLeaveType, TrackerLeaveTypeCode } from './leaveTypeMap';
+import { combinePaidAndUnpaidHalves, mapTrackerLeaveType, type TrackerDayLeave, type TrackerLeaveTypeCode } from './leaveTypeMap';
 import { DEFAULT_THRESHOLDS } from '../settings';
-import type { AttendanceRecord, Holiday, LeaveRecord, LeaveType } from '../types';
+import type { AttendanceRecord, Holiday, LeaveType } from '../types';
 
 // =====================================================================
 // A1 (leave-tracker-self-service-and-approvals prompt) — Attendance-KPI
@@ -105,7 +105,7 @@ export async function getEmployeeAttendanceKPIs(
       ),
       supabase
         .from('leave_requests')
-        .select('start_date, end_date, is_half_day, half_day_session, status, leave_types ( code )')
+        .select('start_date, end_date, is_half_day, half_day_session, status, mixed_leave_group_id, leave_types ( code )')
         .eq('employee_id', employeeId)
         .in('status', ['approved', 'auto_lwp'])
         .lte('start_date', endDate)
@@ -149,7 +149,7 @@ export async function getEmployeeAttendanceKPIs(
   // how lib/leaveTrackerRead.ts already does this for the main
   // dashboard's live-read of this same table, so the two never disagree
   // about which days within a multi-day request count as leave.
-  const leaveMap = new Map<string, LeaveRecord>();
+  const leaveMap = new Map<string, TrackerDayLeave>();
   for (const row of leaveRows ?? []) {
     const leaveTypeRel = row.leave_types as { code: TrackerLeaveTypeCode } | { code: TrackerLeaveTypeCode }[] | null;
     const code = Array.isArray(leaveTypeRel) ? leaveTypeRel[0]?.code : leaveTypeRel?.code;
@@ -158,14 +158,17 @@ export async function getEmployeeAttendanceKPIs(
     const from = row.start_date > startDate ? row.start_date : startDate;
     const to = row.end_date < endDate ? row.end_date : endDate;
     for (const date of eachDate(from, to)) {
-      leaveMap.set(`${employee.employee_code}__${date}`, {
+      const key = `${employee.employee_code}__${date}`;
+      const day: TrackerDayLeave = {
         employeeCode: employee.employee_code,
         officeCode: employee.office,
         date,
         leaveType: leaveType as LeaveType,
         halfDayLeaveType: halfDayLeaveType as LeaveType | undefined,
         markedAt: new Date().toISOString(),
-      });
+        mixedLeaveGroupId: row.mixed_leave_group_id,
+      };
+      leaveMap.set(key, combinePaidAndUnpaidHalves(leaveMap.get(key), day) ?? day);
     }
   }
 

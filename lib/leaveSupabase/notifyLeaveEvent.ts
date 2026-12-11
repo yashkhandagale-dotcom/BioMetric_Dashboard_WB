@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getEffectiveApproverId } from './organization';
+import { describeUnpaidSalaryMonths, type MixedLeavePart } from './mixedLeave';
 
 // =====================================================================
 // notifyLeaveEvent — real implementation, replacing the no-op stub that
@@ -69,6 +70,11 @@ export interface LeaveEvent {
   // already-finished approved/auto_lwp request (see
   // applyLeavePolicyAndMutateBalance.ts's hrCorrectExistingRequest).
   correctionReason?: string;
+  decidedById?: string | null;
+  lwpReason?: string | null;
+  mixedLeave?: MixedLeavePart[];
+  cancelledUnpaidDay?: MixedLeavePart;
+  reservedAdvancePl?: boolean;
 }
 
 type EmployeeRow = {
@@ -146,10 +152,11 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
       department: employee.department,
       reporting_lead_id: employee.reporting_lead_id,
     });
-    if (approverId) {
+    for (const id of new Set([approverId, employee.reporting_lead_id])) {
+      if (!id || id === employee.id) continue;
       const flag = event.violationNote ? ` — policy flag: ${event.violationNote}` : '';
       rows.push({
-        recipient_employee_id: approverId,
+        recipient_employee_id: id,
         type: 'leave_submitted',
         title: `${employee.full_name} applied for leave`,
         body: `${employee.full_name} requested leave${range ? ` for ${range}` : ''}.${flag}`,
@@ -161,12 +168,17 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
     return;
   }
 
+  const { data: decider } = event.decidedById
+    ? await service.from('employees').select('full_name').eq('id', event.decidedById).maybeSingle()
+    : { data: null };
+  const attribution = decider?.full_name ? ` by ${decider.full_name}` : '';
+
   if (event.type === 'rejected') {
     rows.push({
       recipient_employee_id: employee.id,
       type: 'leave_rejected',
       title: 'Your leave request was rejected',
-      body: `Your leave request${range ? ` for ${range}` : ''} was rejected.${event.rejectionComment ? ` Reason: ${event.rejectionComment}` : ''}`,
+      body: `Your leave request${range ? ` for ${range}` : ''} was rejected${attribution}.${event.rejectionComment ? ` Reason: ${event.rejectionComment}` : ''}`,
       leave_request_id: event.requestId,
     });
     // EMAIL: send to employee's email here once a provider is wired up.
@@ -179,7 +191,7 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
   const { data: hrEmployees } = await service.from('employees').select('id').in('role', ['hr_super_admin']);
 
   const isWideBroadcast =
-    !event.isHalfDay && (event.leaveTypeCode === 'PL' || event.leaveTypeCode === 'CL');
+    !event.mixedLeave && !event.isHalfDay && (event.leaveTypeCode === 'PL' || event.leaveTypeCode === 'CL');
 
   const { approverId } = await getEffectiveApproverId(service, {
     department: employee.department,
@@ -216,12 +228,26 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
   // corrected-only: HR's reason is required at the write boundary (see
   // hrCorrectExistingRequest), so it's always present here, but this
   // stays defensive rather than assuming.
-  const reasonNote = event.type === 'corrected' && event.correctionReason ? ` Reason: ${event.correctionReason}` : '';
-
   for (const id of recipientIds) {
     const isEmp = id === employee.id;
-    let body = `${employee.full_name}'s leave${range ? ` for ${range}` : ''} was ${verb}${lwpNote}.${reasonNote}`;
+    const employeeReason = event.type === 'corrected' ? event.correctionReason : isLwp ? event.lwpReason : null;
+    const reasonNote = isEmp && employeeReason ? ` Reason: ${employeeReason}` : '';
+    let body = `${employee.full_name}'s leave${range ? ` for ${range}` : ''} was ${verb}${attribution}${lwpNote}.${reasonNote}`;
+    if (isEmp && event.reservedAdvancePl) {
+      body += ' The dates are approved. Paid Planned Leave will be confirmed when the annual carry-forward posts on March 25.';
+    }
 
+    if (event.mixedLeave) {
+      const paidDays = event.mixedLeave.reduce((sum, part) => sum + (part.unpaid ? 0 : part.days), 0);
+      const unpaidDays = event.mixedLeave.filter((part) => part.unpaid);
+      const dates = unpaidDays.map((part) => `${part.date}${part.session ? ` (${part.session})` : ''}`).join(', ');
+      body = `${employee.full_name}'s leave was approved${attribution}. ${paidDays} paid day(s) and unpaid leave on ${dates}.`;
+      if (isEmp) body += ` Reason: ${event.lwpReason}. ${describeUnpaidSalaryMonths(unpaidDays)}.`;
+    }
+    if (event.cancelledUnpaidDay) {
+      const { date, days, session } = event.cancelledUnpaidDay;
+      body = `The ${days}-day unpaid leave for ${employee.full_name} on ${date}${session ? ` (${session})` : ''} was cancelled${attribution}. The paid leave stays approved.`;
+    }
     // HR Feedback #3: Remind employee of payroll deduction on 25th-24th salary cycle
     if (isEmp && isLwp && event.type === 'approved') {
       body += ' Notice: As this leave is approved as LWP, it will deduct from your standard 30 paid days for this salary cycle (25th to 24th).';
@@ -338,9 +364,10 @@ export async function sendLeaveReminder(
         leave_request_id: request.id,
       },
     ];
-    if (approverId) {
+    for (const id of new Set([approverId, employee.reporting_lead_id])) {
+      if (!id || id === employee.id) continue;
       rows.push({
-        recipient_employee_id: approverId,
+        recipient_employee_id: id,
         type: 'leave_reminder',
         title: `Reminder: ${employee.full_name}'s leave request is waiting on you`,
         body: `${employee.full_name}'s leave request${range ? ` for ${range}` : ''} is still pending your approval.`,

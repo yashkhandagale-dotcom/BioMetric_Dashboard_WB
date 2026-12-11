@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createLeaveClient } from '@/lib/leaveSupabase/server';
-import { applyLeavePolicyAndMutateBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
+import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
+import { applyLeavePolicyAndMutateBalance, getAdvancePlBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 import { getEffectiveApproverId, getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
 import { getPaidLeaveLockReason } from '@/lib/leavePolicy';
 import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
+import { buildMixedLeaveParts, getMixedLeaveDates, type MixedLeaveSession } from '@/lib/leaveSupabase/mixedLeave';
+import { notifyLeaveEvent } from '@/lib/leaveSupabase/notifyLeaveEvent';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -27,7 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { data: request } = await sessionClient
     .from('leave_requests')
-    .select('id, employee_id, start_date, action_plan, leave_types(code), employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id, role, date_of_joining, probation_months)')
+    .select('id, employee_id, start_date, end_date, total_days, updated_at, leave_types(code), employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id, role, date_of_joining, probation_months)')
     .eq('id', id)
     .maybeSingle();
   if (!request) {
@@ -39,12 +41,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'You cannot approve your own leave request.' }, { status: 400 });
   }
   const requestEmployee = Array.isArray(request.employees) ? request.employees[0] : request.employees;
-  const { approverId, via } = await getEffectiveApproverId(sessionClient, {
+  const { approverId } = await getEffectiveApproverId(sessionClient, {
     department: requestEmployee?.department ?? null,
     reporting_lead_id: requestEmployee?.reporting_lead_id ?? null,
   });
 
-  const isEffectiveApprover = !!approverId && approverId === actingEmployee.id;
+  const isEffectiveApprover = approverId === actingEmployee.id || requestEmployee?.reporting_lead_id === actingEmployee.id;
   const isHr = actingEmployee.role === 'hr_super_admin';
   let isManaged = false;
   if (!isEffectiveApprover && !isHr) {
@@ -67,7 +69,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     managerNote,
     alternateLeaveTypeCode,
     convertToLwpReason,
+    requestVersion,
+    mixedLeave,
   } = body || {};
+
+  if (requestVersion !== undefined && requestVersion !== request.updated_at) {
+    return NextResponse.json({ error: 'This request was edited. Refresh and review it again.' }, { status: 409 });
+  }
 
   if (alternateLeaveTypeCode !== undefined && !['SL', 'CL', 'PL'].includes(alternateLeaveTypeCode)) {
     return NextResponse.json({ error: 'Choose an eligible paid leave balance.' }, { status: 400 });
@@ -93,42 +101,69 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (lock) return NextResponse.json({ error: `${lock}. Use Leave Without Pay for this date.` }, { status: 400 });
   }
 
-  // Discretionary manager override: allow updating leave type, dates, or total days prior to debit
-  if (overrideLeaveTypeCode || overrideStartDate || overrideEndDate || overrideTotalDays !== undefined) {
-    const updatePayload: Record<string, any> = {
-      updated_at: new Date().toISOString(),
-    };
-
-    if (overrideLeaveTypeCode) {
-      const { data: lt } = await sessionClient
-        .from('leave_types')
-        .select('id')
-        .eq('code', overrideLeaveTypeCode)
-        .maybeSingle();
-      if (lt) {
-        updatePayload.leave_type_id = lt.id;
+  const override = {
+    leaveType: overrideLeaveTypeCode, startDate: overrideStartDate, endDate: overrideEndDate,
+    totalDays: overrideTotalDays, isHalfDay: overrideIsHalfDay, session: overrideHalfDaySession,
+  };
+  const approverRole = isHr ? 'hr' : actingEmployee.role === 'lead' ? 'lead' : 'manager';
+  if ((requestedType?.code === 'PL' || approvalType === 'PL') && !convertToLwpReason) {
+    const db = createLeaveServiceClient();
+    const advance = await getAdvancePlBalance(db, request.employee_id, request.start_date, request.end_date, id, false)
+      ?? (overrideStartDate || overrideEndDate
+        ? await getAdvancePlBalance(db, request.employee_id, overrideStartDate ?? request.start_date,
+          overrideEndDate ?? request.end_date, id, false)
+        : null);
+    if (advance?.error) return NextResponse.json({ error: advance.error }, { status: 503 });
+    if (advance) {
+      if (mixedLeave !== undefined || alternateLeaveTypeCode !== undefined || Object.values(override).some((value) => value !== undefined)) {
+        return NextResponse.json({ error: 'Approve the advance dates as requested. Ask the employee to edit the pending request if the dates need to change.' }, { status: 400 });
       }
+      const { error } = await db.rpc('fn_reserve_advance_pl', {
+        p_id: id, p_approver: actingEmployee.id, p_role: approverRole, p_expected_update: request.updated_at,
+      });
+      if (error) return NextResponse.json({ error: error.message }, { status: 409 });
+      await notifyLeaveEvent(db, {
+        type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
+        decidedById: actingEmployee.id, leaveTypeCode: 'PL', startDate: request.start_date, endDate: request.end_date,
+        reservedAdvancePl: true,
+      });
+      return NextResponse.json({ policy_notes: ['Dates approved. Paid Planned Leave will be confirmed at rollover.'], reserved_advance_pl: true });
     }
-    if (overrideStartDate) updatePayload.start_date = overrideStartDate;
-    if (overrideEndDate) updatePayload.end_date = overrideEndDate;
-    if (overrideTotalDays !== undefined && Number(overrideTotalDays) > 0) {
-      updatePayload.total_days = Number(overrideTotalDays);
-    }
-    if (typeof overrideIsHalfDay === 'boolean') {
-      updatePayload.is_half_day = overrideIsHalfDay;
-    }
-    if (overrideHalfDaySession) {
-      updatePayload.half_day_session = overrideHalfDaySession;
-    }
-    if (managerNote) {
-      updatePayload.action_plan = request.action_plan
-        ? `${request.action_plan}\n[Manager Override: ${managerNote}]`
-        : `[Manager Override: ${managerNote}]`;
-    }
+  }
 
-    const { data, error } = await sessionClient.from('leave_requests').update(updatePayload)
-      .eq('id', id).eq('status', 'pending').select('id').maybeSingle();
-    if (error || !data) return NextResponse.json({ error: error?.message ?? 'Only pending requests can be edited.' }, { status: 400 });
+  if (mixedLeave !== undefined) {
+    if (alternateLeaveTypeCode !== undefined || convertToLwpReason !== undefined ||
+      Object.values(override).some((value) => value !== undefined)) {
+      return NextResponse.json({ error: 'Review the mixed leave separately from other approval options.' }, { status: 400 });
+    }
+    if (!mixedLeave || typeof mixedLeave.reason !== 'string' || !mixedLeave.reason.trim() ||
+      mixedLeave.reason.trim().length > 1000 || !Array.isArray(mixedLeave.unpaidDates) ||
+      !['PL', 'CL', 'SL'].includes(requestedType?.code)) {
+      return NextResponse.json({ error: 'Select the unpaid dates and enter an explanation for the employee.' }, { status: 400 });
+    }
+    const dates = getMixedLeaveDates(request.start_date, request.end_date, Number(request.total_days));
+    const allowed = new Set(dates);
+    const selections = new Map<string, 'full' | MixedLeaveSession>();
+    for (const item of mixedLeave.unpaidDates) {
+      if (!item || !allowed.has(item.date) || !['full', 'AM', 'PM'].includes(item.session) || selections.has(item.date)) {
+        return NextResponse.json({ error: 'Choose each unpaid date and session from this request.' }, { status: 400 });
+      }
+      selections.set(item.date, item.session);
+    }
+    const parts = buildMixedLeaveParts(dates, selections);
+    const db = createLeaveServiceClient();
+    const reason = mixedLeave.reason.trim();
+    const { error } = await db.rpc('fn_approve_mixed_leave', {
+      p_request_id: id, p_approver_id: actingEmployee.id, p_role: approverRole,
+      p_expected_update: request.updated_at, p_reason: reason, p_parts: parts,
+    });
+    if (error) return NextResponse.json({ error: error.message }, { status: 409 });
+    await notifyLeaveEvent(db, {
+      type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
+      decidedById: actingEmployee.id, leaveTypeCode: requestedType.code, startDate: request.start_date,
+      endDate: request.end_date, lwpReason: reason, mixedLeave: parts,
+    });
+    return NextResponse.json({ policy_notes: [], converted_to_lwp: false });
   }
 
   const result = await applyLeavePolicyAndMutateBalance({
@@ -140,10 +175,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     source: 'manager_approval',
     existingRequestId: id,
     actingEmployeeId: actingEmployee.id,
-    approvalComment: managerNote,
+    approvalComment: typeof managerNote === 'string' ? managerNote.trim() : undefined,
+    expectedUpdatedAt: request.updated_at,
+    reviewOverride: Object.values(override).some((value) => value !== undefined) ? override : undefined,
     alternateLeaveTypeCode,
     convertToLwpReason: convertToLwpReason?.trim(),
-    approverRole: isHr && !isEffectiveApprover ? 'hr' : via === 'lead' ? 'lead' : 'manager',
+    approverRole,
   });
 
   if (result.violation) {

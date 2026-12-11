@@ -29,6 +29,7 @@ import {
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { exportRowsAsExcel, exportRowsAsCSV } from '@/lib/exportData';
 import RecordLeaveDrawer from '@/components/leave/RecordLeaveDrawer';
+import ConfirmDialog from '@/components/ConfirmDialog';
 
 interface UnmarkedItem {
   date: string;
@@ -167,6 +168,13 @@ export default function PayableDaysReportPage() {
   const [excludeExited, setExcludeExited] = useState(lastView?.excludeExited ?? false);
 
   const [exporting, setExporting] = useState(false);
+  const [exportWarning, setExportWarning] = useState<{
+    format: 'excel' | 'csv';
+    report: ReportData;
+    employees: ReportEmployee[];
+    affectedIds: string[];
+    unresolvedDays: number;
+  } | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [hasGenerated, setHasGenerated] = useState(lastView?.hasGenerated ?? false);
@@ -202,8 +210,10 @@ export default function PayableDaysReportPage() {
   const [reviewEmployee, setReviewEmployee] = useState<Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null>(null);
   const [unmarkedLoading, setUnmarkedLoading] = useState<boolean>(false);
   const [unmarkedData, setUnmarkedData] = useState<UnmarkedReportResponse | null>(null);
+  const [reviewExportIds, setReviewExportIds] = useState<string[] | null>(null);
   const unmarkedEmployees = (unmarkedData?.employees ?? [])
-    .filter((emp) => !exportExclusions.includes(emp.employeeId));
+    .filter((emp) => !exportExclusions.includes(emp.employeeId) &&
+      (!reviewExportIds || reviewExportIds.includes(emp.employeeId)));
   const [unmarkedError, setUnmarkedError] = useState<string | null>(null);
   const unmarkedRequest = useRef<AbortController | null>(null);
   const [remindingAll, setRemindingAll] = useState<boolean>(false);
@@ -276,8 +286,12 @@ export default function PayableDaysReportPage() {
     }
   }
 
-  function openUnmarkedReview(employee: Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null = null) {
+  function openUnmarkedReview(
+    employee: Pick<GroupedUnmarkedEmployee, 'employeeId' | 'name'> | null = null,
+    exportEmployeeIds: string[] | null = null,
+  ) {
     setRegularisationMessage(null);
+    setReviewExportIds(exportEmployeeIds);
     setReviewEmployee(employee);
     setShowUnmarkedModal(true);
     void fetchUnmarkedReport(employee?.employeeId);
@@ -317,7 +331,8 @@ export default function PayableDaysReportPage() {
       const res = await fetch('/api/leave/admin/reports/payable-days/unmarked', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ year: selectedYear, month: selectedMonth, remindAll: true, excludedEmployeeIds: exportExclusions }),
+        body: JSON.stringify({ year: selectedYear, month: selectedMonth, remindAll: true,
+          excludedEmployeeIds: exportExclusions, includedEmployeeIds: reviewExportIds ?? undefined }),
       });
       const json = await res.json();
       if (res.ok) {
@@ -453,8 +468,37 @@ export default function PayableDaysReportPage() {
     }
   }
 
+  async function downloadReport(format: 'excel' | 'csv', freshReport: ReportData, employees: ReportEmployee[]) {
+    const exportRows = employees.map((emp) => ({
+      'Employee Code': emp.employeeCode,
+      'Name': emp.name,
+      'Department': emp.department,
+      'Category': emp.category === 'FF_EXITED' ? 'Full & Final (Exited)' : emp.category === 'NOTICE' ? 'Notice Period' : 'Onboard (Active)',
+      'Employment Status': emp.employmentStatus,
+      'Joining Date': emp.dateOfJoining ?? (format === 'excel' ? '—' : ''),
+      'Exit Date': emp.dateOfExit ?? (format === 'excel' ? '—' : ''),
+      'Standard Base Days': emp.standardBaseDays ?? 30,
+      'Gross Days in Month': emp.totalDaysInMonth,
+      'Approved LWP Days': emp.lwpDays,
+      'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
+      'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
+      'Current Month Payable Days': emp.currentPayableDays ?? emp.payableDays,
+      'Prior Month Carry-forward': emp.carriedDays ?? 0,
+      'Deferred to Next Salary': emp.deferredDays ?? 0,
+      'Net Payable Days': emp.payableDays,
+      'Notes': emp.notes || '',
+    }));
+    const period = freshReport.year + '_' + String(freshReport.month).padStart(2, '0');
+    if (format === 'excel') {
+      const label = freshReport.monthLabel.replace(/\s+/g, '_');
+      await exportRowsAsExcel(exportRows, 'Payroll_Payable_Days_' + period + '_' + label + '.xlsx', 'Payable Days ' + freshReport.monthLabel);
+    } else {
+      exportRowsAsCSV(exportRows, 'Payroll_Payable_Days_' + period + '.csv');
+    }
+  }
+
   async function exportFreshReport(format: 'excel' | 'csv') {
-    if (!reportData || exporting) return;
+    if (!reportData || exporting || exportWarning) return;
     setExporting(true);
     setError(null);
     try {
@@ -466,34 +510,29 @@ export default function PayableDaysReportPage() {
       if (!employees.length) throw new Error('No employees match the current export filters.');
       lastReport = { key: reportKey, data: freshReport };
       setReport(lastReport);
-      const exportRows = employees.map((emp) => ({
-        'Employee Code': emp.employeeCode,
-        'Name': emp.name,
-        'Department': emp.department,
-        'Category': emp.category === 'FF_EXITED' ? 'Full & Final (Exited)' : emp.category === 'NOTICE' ? 'Notice Period' : 'Onboard (Active)',
-        'Employment Status': emp.employmentStatus,
-        'Joining Date': emp.dateOfJoining ?? (format === 'excel' ? '—' : ''),
-        'Exit Date': emp.dateOfExit ?? (format === 'excel' ? '—' : ''),
-        'Standard Base Days': emp.standardBaseDays ?? 30,
-        'Gross Days in Month': emp.totalDaysInMonth,
-        'Approved LWP Days': emp.lwpDays,
-        'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
-        'Total Deductions': (emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0),
-        'Current Month Payable Days': emp.currentPayableDays ?? emp.payableDays,
-        'Prior Month Carry-forward': emp.carriedDays ?? 0,
-        'Deferred to Next Salary': emp.deferredDays ?? 0,
-        'Net Payable Days': emp.payableDays,
-        'Notes': emp.notes || '',
-      }));
-      const period = freshReport.year + '_' + String(freshReport.month).padStart(2, '0');
-      if (format === 'excel') {
-        const label = freshReport.monthLabel.replace(/\s+/g, '_');
-        await exportRowsAsExcel(exportRows, 'Payroll_Payable_Days_' + period + '_' + label + '.xlsx', 'Payable Days ' + freshReport.monthLabel);
-      } else {
-        exportRowsAsCSV(exportRows, 'Payroll_Payable_Days_' + period + '.csv');
+      const affected = employees.filter((emp) => (emp.unmarkedAbsentDays ?? 0) > 0);
+      if (affected.length) {
+        const unresolvedDays = Number(affected.reduce((sum, emp) => sum + (emp.unmarkedAbsentDays ?? 0), 0).toFixed(2));
+        setExportWarning({ format, report: freshReport, employees, affectedIds: affected.map((emp) => emp.employeeId), unresolvedDays });
+        return;
       }
+      await downloadReport(format, freshReport, employees);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not export a fresh payroll report.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function confirmExport() {
+    if (!exportWarning || exporting) return;
+    const { format, report: confirmedReport, employees } = exportWarning;
+    setExportWarning(null);
+    setExporting(true);
+    try {
+      await downloadReport(format, confirmedReport, employees);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not export the payroll report.');
     } finally {
       setExporting(false);
     }
@@ -504,6 +543,18 @@ export default function PayableDaysReportPage() {
 
   return (
     <div className="space-y-6">
+      {exportWarning && <ConfirmDialog
+        title="This export includes unresolved absences"
+        message={`The ${exportWarning.report.monthLabel} export includes ${exportWarning.unresolvedDays} unresolved absence ${exportWarning.unresolvedDays === 1 ? 'day' : 'days'} across ${exportWarning.affectedIds.length} ${exportWarning.affectedIds.length === 1 ? 'employee' : 'employees'}. The sheet includes these days in Total Deductions and lists them separately from approved LWP.`}
+        cancelLabel="Review absences"
+        confirmLabel="Export anyway"
+        onCancel={() => {
+          const affected = exportWarning.affectedIds;
+          setExportWarning(null);
+          openUnmarkedReview(null, affected);
+        }}
+        onConfirm={() => void confirmExport()}
+      />}
       <LeavePageHeader
         title="Monthly Payable-Days Export"
         description="Calculate calendar-month gross days netted against salary-cycle (25th to 24th) LWP leave for payroll."

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createDashboardClient } from '@/lib/supabase/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
-import { mapTrackerLeaveType, TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
+import { combinePaidAndUnpaidHalves, mapTrackerLeaveType, type TrackerDayLeave, type TrackerLeaveTypeCode } from '@/lib/leaveSupabase/leaveTypeMap';
 import { LeaveRecord } from '@/lib/types';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 
@@ -20,6 +20,7 @@ interface TrackerLeaveRow {
   start_date: string;
   end_date: string;
   is_half_day: boolean;
+  mixed_leave_group_id: string | null;
   reason: string | null;
   applied_on: string;
   leave_types: { code: TrackerLeaveTypeCode } | { code: TrackerLeaveTypeCode }[] | null;
@@ -103,7 +104,7 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await selectAllRows<TrackerLeaveRow>((from, to) => leaveService
     .from('leave_requests')
-    .select('id, start_date, end_date, is_half_day, reason, applied_on, leave_types(code), employees!leave_requests_employee_id_fkey!inner(employee_code, office)')
+    .select('id, start_date, end_date, is_half_day, mixed_leave_group_id, reason, applied_on, leave_types(code), employees!leave_requests_employee_id_fkey!inner(employee_code, office)')
     .in('status', ['approved', 'auto_lwp'])
     .lte('start_date', rangeEnd)
     .gte('end_date', rangeStart)
@@ -118,8 +119,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const allRecords: LeaveRecord[] = [];
-  const seen = new Set<string>();
+  const byDay = new Map<string, TrackerDayLeave>();
 
   for (const row of data ?? []) {
     const employee = firstOf(row.employees);
@@ -130,11 +130,8 @@ export async function GET(req: NextRequest) {
       const days = expandClipped(row.start_date, row.end_date, bound.start, bound.end);
       for (const date of days) {
         const dedupeKey = `${employee.employee_code}_${date}`;
-        if (seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
-
         const { leaveType: mainType, halfDayLeaveType } = mapTrackerLeaveType(leaveType.code, !!row.is_half_day);
-        allRecords.push({
+        const day: TrackerDayLeave = {
           employeeCode: employee.employee_code,
           officeCode: employee.office,
           date,
@@ -142,10 +139,13 @@ export async function GET(req: NextRequest) {
           halfDayLeaveType,
           markedAt: row.applied_on,
           note: row.reason ?? undefined,
-        } satisfies LeaveRecord);
+          mixedLeaveGroupId: row.mixed_leave_group_id,
+        };
+        const previous = byDay.get(dedupeKey);
+        byDay.set(dedupeKey, combinePaidAndUnpaidHalves(previous, day) ?? previous ?? day);
       }
     }
   }
 
-  return NextResponse.json({ records: allRecords });
+  return NextResponse.json({ records: [...byDay.values()] });
 }

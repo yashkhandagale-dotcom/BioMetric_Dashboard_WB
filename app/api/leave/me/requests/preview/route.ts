@@ -36,6 +36,8 @@ export async function POST(req: NextRequest) {
     is_half_day,
     total_days,
     day_breakdown,
+    half_day_session,
+    request_id,
   }: {
     leave_type_code?: string;
     start_date?: string;
@@ -43,6 +45,8 @@ export async function POST(req: NextRequest) {
     is_half_day?: boolean;
     total_days?: number;
     day_breakdown?: { date: string; isHalfDay: boolean; session?: 'AM' | 'PM' }[];
+    half_day_session?: 'AM' | 'PM';
+    request_id?: string;
   } = body;
 
   if (!leave_type_code || !start_date) {
@@ -60,6 +64,8 @@ export async function POST(req: NextRequest) {
     isHalfDay: !!is_half_day,
     totalDays: total_days,
     dayBreakdown: day_breakdown,
+    halfDaySession: half_day_session,
+    existingRequestId: request_id,
   });
 
   if (result.error) {

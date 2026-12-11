@@ -1,4 +1,4 @@
-import { LeaveType } from '@/lib/types';
+import type { LeaveRecord, LeaveType } from '../types';
 
 // The Leave Tracker's leave_types.code values (supabase/schema.sql)
 // vs. the main dashboard's LeaveType union (lib/types.ts) — two systems,
@@ -13,6 +13,19 @@ const CODE_TO_MAIN_TYPE: Record<TrackerLeaveTypeCode, LeaveType> = {
   PL: 'planned',
   LWP: 'lwp',
 };
+
+export type TrackerDayLeave = LeaveRecord & { mixedLeaveGroupId?: string | null };
+
+export function combinePaidAndUnpaidHalves(
+  previous: TrackerDayLeave | undefined,
+  current: TrackerDayLeave,
+): TrackerDayLeave | undefined {
+  if (!previous || !current.mixedLeaveGroupId || previous.mixedLeaveGroupId !== current.mixedLeaveGroupId ||
+      previous.leaveType !== 'half_day' || current.leaveType !== 'half_day' ||
+      (previous.halfDayLeaveType === 'lwp') === (current.halfDayLeaveType === 'lwp')) return undefined;
+  const paid = previous.halfDayLeaveType === 'lwp' ? current : previous;
+  return { ...paid, mixedPaidUnpaid: true };
+}
 
 export interface MainDashboardLeaveFields {
   leaveType: LeaveType;

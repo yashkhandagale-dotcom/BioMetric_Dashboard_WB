@@ -56,7 +56,7 @@ function timeAgo(iso: string): string {
 
 function iconFor(type: string, title: string): { Icon: React.ComponentType<{ size?: number; className?: string }>; className: string } {
   const t = (type + ' ' + title).toLowerCase();
-  if (t.includes('reminder') || t.includes('absent') || t.includes('waiting')) {
+  if (type === 'leave_start_pending' || t.includes('reminder') || t.includes('absent') || t.includes('waiting')) {
     return { Icon: BellRing, className: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' };
   }
   if (t.includes('approv') || t.includes('regularis')) {
@@ -243,10 +243,11 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
   }
 
   // Handle Quick Reject redirect/navigate
-  function handleReviewRequest(requestId: string, notificationId: string) {
+  function handleReviewRequest(requestId: string, notificationId: string, type: string) {
     ackOne(notificationId);
     setOpen(false);
-    router.push(`/leave/approvals?requestId=${requestId}`);
+    const param = type === 'leave_start_pending' ? 'leaveRequestId' : 'requestId';
+    router.push(`/leave/approvals?${param}=${encodeURIComponent(requestId)}`);
   }
 
   const unreadItems = items.filter((n) => !n.is_read);
@@ -351,7 +352,9 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
           <ul className="divide-y divide-[var(--border-subtle)]">
             {displayItems.map((n) => {
               const { Icon, className } = iconFor(n.type, n.title);
-              const isPendingForEmployee = n.title.toLowerCase().includes('your leave request is still pending') || (n.title.toLowerCase().includes('pending') && !n.title.toLowerCase().includes('waiting on you'));
+              const isPendingForEmployee = n.type !== 'leave_start_pending' &&
+                (n.title.toLowerCase().includes('your leave request is still pending') ||
+                  (n.title.toLowerCase().includes('pending') && !n.title.toLowerCase().includes('waiting on you')));
               const isMissingApplicationForEmp = n.title.toLowerCase().includes('apply for your leave');
               const isManagerApprovalAction = n.can_review && !!n.leave_request_id;
 
@@ -403,7 +406,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleReviewRequest(n.leave_request_id!, n.id)}
+                              onClick={() => handleReviewRequest(n.leave_request_id!, n.id, n.type)}
                               className="inline-flex items-center gap-1 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-semibold px-3 py-1.5 rounded-xl shadow-sm transition-all"
                             >
                               <ExternalLink size={12} />

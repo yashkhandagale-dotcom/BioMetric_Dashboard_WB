@@ -48,6 +48,11 @@ const FIELD_CLASS =
 const LABEL_CLASS = 'block text-xs font-semibold text-[var(--text-muted)] mb-1.5 uppercase tracking-wider';
 
 export type ApplyLeaveInitialValues = {
+  requestId?: string;
+  requestVersion?: string;
+  leaveTypeCode?: 'SL' | 'CL' | 'PL' | 'LWP';
+  totalDays?: number;
+  actionPlan?: string;
   startDate?: string;
   endDate?: string;
   isHalfDay?: boolean;
@@ -102,14 +107,15 @@ export default function ApplyLeaveForm({
   onSuccess?: (result: ApplySubmitResult) => void;
   initialValues?: ApplyLeaveInitialValues;
 }) {
-  const [leaveTypeCode, setLeaveTypeCode] = useState<'SL' | 'CL' | 'PL' | 'LWP'>('CL');
+  const requestId = initialValues?.requestId;
+  const [leaveTypeCode, setLeaveTypeCode] = useState<'SL' | 'CL' | 'PL' | 'LWP'>(initialValues?.leaveTypeCode ?? 'CL');
   const [isHalfDay, setIsHalfDay] = useState(initialValues?.isHalfDay ?? false);
   const [halfDaySession, setHalfDaySession] = useState<'AM' | 'PM'>(initialValues?.halfDaySession ?? 'AM');
   const [startDate, setStartDate] = useState(initialValues?.startDate ?? '');
   const [endDate, setEndDate] = useState(initialValues?.endDate ?? '');
-  const [numDays, setNumDays] = useState<number>(1);
+  const [numDays, setNumDays] = useState<number>(initialValues?.totalDays ?? 1);
   const [reason, setReason] = useState(initialValues?.reason ?? '');
-  const [actionPlan, setActionPlan] = useState('');
+  const [actionPlan, setActionPlan] = useState(initialValues?.actionPlan ?? '');
 
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ApplySubmitResult | null>(null);
@@ -169,6 +175,8 @@ export default function ApplyLeaveForm({
             start_date: startDate,
             end_date: isHalfDay ? startDate : endDate,
             is_half_day: isHalfDay,
+            half_day_session: isHalfDay ? halfDaySession : undefined,
+            request_id: requestId,
             total_days: isHalfDay ? 0.5 : numDays,
           }),
         });
@@ -197,7 +205,7 @@ export default function ApplyLeaveForm({
       }
     }, 400);
     return () => clearTimeout(timer);
-  }, [leaveTypeCode, startDate, endDate, isHalfDay, numDays]);
+  }, [leaveTypeCode, startDate, endDate, isHalfDay, halfDaySession, numDays, requestId]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -233,6 +241,8 @@ export default function ApplyLeaveForm({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          request_id: requestId,
+          request_version: initialValues?.requestVersion,
           leave_type_code: leaveTypeCode,
           start_date: startDate,
           end_date: isHalfDay ? startDate : endDate,
@@ -274,7 +284,7 @@ export default function ApplyLeaveForm({
       {result && (
         <div className="space-y-2">
           <Banner tone="success">
-            Submitted — {result.leave_request.total_days} day(s) requested. Sent for manager &amp; HR approval.
+            {requestId ? 'Changes saved' : 'Request submitted'} · {result.leave_request.total_days} day(s) awaiting approval.
           </Banner>
           {result.converted_to_lwp && (
             <Banner tone="warning">This entry was auto-converted to Leave Without Pay (LWP) per policy.</Banner>
@@ -553,7 +563,7 @@ export default function ApplyLeaveForm({
           disabled={loading}
           className="w-full bg-[var(--accent)] hover:opacity-95 disabled:opacity-50 text-white text-sm font-bold px-5 py-3 rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
         >
-          {loading ? 'Submitting Leave Request…' : 'Submit Leave Request'}
+          {loading ? 'Saving…' : requestId ? 'Save Leave Changes' : 'Submit Leave Request'}
         </button>
       </form>
     </div>

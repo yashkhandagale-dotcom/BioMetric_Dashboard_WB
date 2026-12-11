@@ -30,6 +30,7 @@ export interface LeaveRecord {
   date: string; // YYYY-MM-DD
   leaveType: LeaveType;
   halfDayLeaveType?: LeaveType;
+  mixedPaidUnpaid?: boolean;
   markedBy?: string;
   markedAt: string;
   note?: string;

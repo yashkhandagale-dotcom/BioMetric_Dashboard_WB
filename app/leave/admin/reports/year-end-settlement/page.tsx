@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import LeavePageHeader from '@/components/leave/LeavePageHeader';
 import { exportRowsAsExcel, exportRowsAsCSV } from '@/lib/exportData';
-import { getFYStartYear, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
+import { getIndiaLeaveFY, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
 
 interface SettlementEmployee {
   employeeId: string;
@@ -53,13 +53,14 @@ interface SettlementResponse {
   success: boolean;
   fyStartYear: number;
   fyLabel: string;
+  salaryMonth: string;
   policyRule: string;
   summary: SettlementSummary;
   employees: SettlementEmployee[];
 }
 
 export default function YearEndSettlementPage() {
-  const currentFyStart = getFYStartYear();
+  const currentFyStart = getIndiaLeaveFY();
   const [selectedFyStart, setSelectedFyStart] = useState<number>(currentFyStart);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -183,6 +184,7 @@ export default function YearEndSettlementPage() {
       'Department': emp.department,
       'Total Unused Pool': emp.totalPool,
       'Encashment Days (To Pay)': emp.encashment,
+      'Salary Month': data.salaryMonth,
       'Payment Status': 'Pending Accounts Disbursement',
     }));
     const filename = `Payroll_Encashment_Payout_FY_${data.fyLabel.replace(/[^a-zA-Z0-9]/g, '_')}.xlsx`;
@@ -222,7 +224,7 @@ export default function YearEndSettlementPage() {
         throw new Error(resJson.error || 'Failed to execute rollover');
       }
       setRolloverStatus({
-        type: 'success',
+        type: resJson.failureCount > 0 ? 'error' : 'success',
         message: resJson.message || 'Annual rollover executed successfully!',
       });
       fetchSettlement();
@@ -646,12 +648,14 @@ export default function YearEndSettlementPage() {
 
             <div className="text-xs text-[var(--text-muted)] space-y-2 leading-relaxed bg-[var(--bg-elevated)] p-4 rounded-xl border border-[var(--border)]">
               <p>
-                This operation will execute <strong>fn_annual_leave_reset</strong> for all active employees:
+                {selectedFyStart >= currentFyStart ? `Rollover opens on March 25, ${selectedFyStart + 1}.`
+                  : 'This operation posts settlement for eligible employees.'}
               </p>
               <ul className="list-disc pl-4 space-y-1">
                 <li>Total unused leaves (SL + CL + PL) will be pooled.</li>
                 <li>Up to <strong>7 days</strong> carry-forward will be credited to next FY’s PL opening balance.</li>
-                <li>Up to <strong>7 days</strong> will be logged for encashment payout.</li>
+                <li>Up to <strong>7 days</strong> will be logged for {data?.salaryMonth} salary.</li>
+                <li>Approved advance PL will be checked against the posted carry-forward.</li>
                 <li>Any balance exceeding 14 days will be marked as lapsed in audit transactions.</li>
               </ul>
             </div>
@@ -683,7 +687,7 @@ export default function YearEndSettlementPage() {
               <button
                 type="button"
                 onClick={handleExecuteRollover}
-                disabled={executingRollover}
+                disabled={executingRollover || selectedFyStart >= currentFyStart}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold shadow-md transition-all disabled:opacity-50"
               >
                 {executingRollover ? (

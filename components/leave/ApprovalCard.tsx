@@ -6,8 +6,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Edit3, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
 import ConfirmDialog from '../ConfirmDialog';
+import MixedLeaveApproval, { type MixedLeaveSelection } from './MixedLeaveApproval';
 
 export type PendingApprovalRequest = {
+  requestVersion?: string;
+  overlapWarning?: string | null;
+  mixedLeaveDates?: string[];
+  mixedShortfalls?: { year: number; days: number }[];
   id: string;
   employeeName: string;
   employeeCode: string;
@@ -23,6 +28,7 @@ export type PendingApprovalRequest = {
   isLwpOverride: boolean;
   lwpOverrideReason: string | null;
   paidBalances: { code: string; label: string; remaining: number | null }[];
+  projectedAdvancePl?: number | null;
 };
 
 import { formatOrdinalDateRange } from '@/lib/dateFormat';
@@ -51,6 +57,7 @@ export default function ApprovalCard({
   const [rejecting, setRejecting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [convertingToLwp, setConvertingToLwp] = useState(false);
+  const [splittingLwp, setSplittingLwp] = useState(false);
   const [lwpReason, setLwpReason] = useState('');
   const [confirmingApprove, setConfirmingApprove] = useState(false);
   const [confirmingReject, setConfirmingReject] = useState(false);
@@ -64,11 +71,18 @@ export default function ApprovalCard({
   const [overrideStartDate, setOverrideStartDate] = useState(request.startDate);
   const [overrideEndDate, setOverrideEndDate] = useState(request.endDate);
   const [overrideDays, setOverrideDays] = useState(request.totalDays);
+  const [overrideSession, setOverrideSession] = useState(request.halfDaySession ?? 'AM');
   const [managerNote, setManagerNote] = useState('');
   const [alternateLeaveType, setAlternateLeaveType] = useState('');
-  const currentBalance = request.paidBalances.find((balance) => balance.code === request.leaveTypeCode)?.remaining;
+  const projected = request.projectedAdvancePl;
+  const isAdvance = projected != null;
+  const currentBalance = projected ?? request.paidBalances.find((balance) => balance.code === request.leaveTypeCode)?.remaining;
   const paidDaysAvailable = Math.max(0, currentBalance ?? 0);
   const shortfall = currentBalance == null ? 0 : Math.max(0, request.totalDays - paidDaysAvailable);
+  const mixedShortfalls = request.mixedShortfalls ?? [];
+  const mixedShortfall = mixedShortfalls.reduce((sum, period) => sum + period.days, 0);
+  const canSplitLwp = !isAdvance && ['PL', 'CL', 'SL'].includes(request.leaveTypeCode) &&
+    !!request.mixedLeaveDates?.length && mixedShortfall > 0 && mixedShortfall < request.totalDays;
   const otherBalances = request.paidBalances.filter((balance) => balance.code !== request.leaveTypeCode);
   const alternate = otherBalances.find((balance) => balance.code === alternateLeaveType);
 
@@ -99,7 +113,7 @@ export default function ApprovalCard({
     }
   }
 
-  async function handleApprove(convertToLwp = false) {
+  async function handleApprove(convertToLwp = false, mixedLeave?: MixedLeaveSelection) {
     setConfirmingApprove(false);
     setLoading(true);
     setError(null);
@@ -110,7 +124,8 @@ export default function ApprovalCard({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(convertToLwp ? { convertToLwpReason: lwpReason.trim() } : { alternateLeaveTypeCode: alternateLeaveType || undefined }),
+          body: JSON.stringify({ requestVersion: request.requestVersion, mixedLeave, ...(convertToLwp
+            ? { convertToLwpReason: lwpReason.trim() } : { alternateLeaveTypeCode: mixedLeave ? undefined : alternateLeaveType || undefined }) }),
         }
       );
 
@@ -145,10 +160,13 @@ export default function ApprovalCard({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          requestVersion: request.requestVersion,
           overrideLeaveTypeCode: overrideLeaveType !== request.leaveTypeCode ? overrideLeaveType : undefined,
           overrideStartDate: overrideStartDate !== request.startDate ? overrideStartDate : undefined,
           overrideEndDate: overrideEndDate !== request.endDate ? overrideEndDate : undefined,
           overrideTotalDays: overrideDays !== request.totalDays ? Number(overrideDays) : undefined,
+          overrideIsHalfDay: (overrideDays === 0.5) !== request.isHalfDay ? overrideDays === 0.5 : undefined,
+          overrideHalfDaySession: overrideDays === 0.5 && overrideSession !== request.halfDaySession ? overrideSession : undefined,
           managerNote: managerNote.trim() || undefined,
         }),
       });
@@ -187,7 +205,7 @@ export default function ApprovalCard({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ comment: comment.trim() }),
+          body: JSON.stringify({ comment: comment.trim(), requestVersion: request.requestVersion }),
         }
       );
 
@@ -209,7 +227,11 @@ export default function ApprovalCard({
 
   return (
     <div className="space-y-4">
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
+      {isAdvance ? <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-sm">
+        <h3 className="font-semibold">{formatDays.format(projected)} projected PL days available</h3>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">Approve the dates now. Paid days are confirmed when carry-forward posts on March 25.</p>
+        {shortfall > 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">This request exceeds the projected carry-forward after other advance approvals.</p>}
+      </section> : <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
         <h3 className={FIELD_LABEL_CLASS}>Available paid leave</h3>
         <dl className="mt-2 grid grid-cols-3 gap-2">
           {request.paidBalances.map(({ code, label, remaining }) => (
@@ -221,9 +243,10 @@ export default function ApprovalCard({
             </div>
           ))}
         </dl>
-      </section>
+      </section>}
 
       {/* LWP Banner */}
+      {request.overlapWarning && <p className="text-xs text-amber-700 dark:text-amber-300">{request.overlapWarning}</p>}
       {request.isLwpOverride && request.lwpOverrideReason && (
         <p className="text-amber-700 dark:text-amber-300 text-xs bg-amber-500/15 border border-amber-500/30 rounded-xl px-3.5 py-2.5 leading-relaxed font-medium">
           {request.lwpOverrideReason}
@@ -246,7 +269,11 @@ export default function ApprovalCard({
       )}
 
       {/* Actions */}
-      {convertingToLwp ? (
+      {splittingLwp && request.mixedLeaveDates ? (
+        <MixedLeaveApproval dates={request.mixedLeaveDates} shortfalls={mixedShortfalls} paidLabel={request.leaveTypeCode}
+          busy={loading} onBack={() => { setSplittingLwp(false); setError(null); }}
+          onApprove={(selection) => void handleApprove(false, selection)} />
+      ) : convertingToLwp ? (
         <form className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3" onSubmit={(event) => {
           event.preventDefault();
           if (lwpReason.trim()) void handleApprove(true);
@@ -353,6 +380,14 @@ export default function ApprovalCard({
             </div>
           </div>
 
+          {overrideDays === 0.5 && (
+            <label className={FIELD_LABEL_CLASS}>Half-day session
+              <select value={overrideSession} onChange={(event) => setOverrideSession(event.target.value)}
+                className="ml-2 rounded border border-[var(--border)] bg-[var(--bg-surface)] p-1">
+                <option>AM</option><option>PM</option>
+              </select>
+            </label>
+          )}
           <div>
             <label className={FIELD_LABEL_CLASS}>Discretion Rationale / Note (Required)</label>
             <input
@@ -388,9 +423,12 @@ export default function ApprovalCard({
         </div>
       ) : (
         <div className="mt-auto space-y-3">
-          {(canApprove || canApproveAsHrSuperAdmin) && shortfall > 0 && (
+          {(canApprove || canApproveAsHrSuperAdmin) && !isAdvance && shortfall > 0 && (
             <label className="block space-y-1.5 text-xs text-[var(--text-primary)]">
-              <span>Use {paidDaysAvailable} day(s) of {request.leaveTypeLabel} and cover {shortfall} day(s) from another balance.</span>
+              <span>
+                Use {paidDaysAvailable} day(s) of {request.leaveTypeLabel}. Cover the shortfall from another paid balance
+                {canSplitLwp ? ' or mark it as LWP.' : '.'}
+              </span>
               <select
                 value={alternateLeaveType}
                 onChange={(event) => setAlternateLeaveType(event.target.value)}
@@ -411,26 +449,32 @@ export default function ApprovalCard({
               )}
             </label>
           )}
-          <div className="flex items-center gap-1.5 pt-3.5 border-t border-[var(--border-subtle)]">
+          <div className="flex flex-wrap items-center gap-1.5 pt-3.5 border-t border-[var(--border-subtle)]">
             {(canApprove || canApproveAsHrSuperAdmin) && (
                 <button
                   type="button"
                   onClick={() => setConfirmingApprove(true)}
-                  disabled={loading || (shortfall > 0 && !alternate)}
+                  disabled={loading || (shortfall > 0 && (isAdvance || !alternate))}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold py-2.5 rounded-xl transition-all shadow-sm"
                 >
-                  {loading ? 'Approving…' : 'Approve'}
+                  {loading ? 'Approving…' : isAdvance ? 'Approve dates' : 'Approve'}
                 </button>
             )}
-            {canApproveAsHrSuperAdmin && request.leaveTypeCode !== 'LWP' && (
+            {(canApprove || canApproveAsHrSuperAdmin) && canSplitLwp && (
+              <button type="button" disabled={loading} onClick={() => { setSplittingLwp(true); setError(null); }}
+                className="rounded-xl border border-amber-500/40 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Split paid leave and LWP
+              </button>
+            )}
+            {canApproveAsHrSuperAdmin && !isAdvance && request.leaveTypeCode !== 'LWP' && (
               <button type="button" disabled={loading} onClick={() => { setConvertingToLwp(true); setError(null); }}
                 className="rounded-xl border border-amber-500/40 px-3 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
                 Approve as LWP
               </button>
             )}
-            {canApprove && (
+            {(canApprove || canApproveAsHrSuperAdmin) && (
               <>
-                <button
+                {!isAdvance && <button
                   type="button"
                   onClick={() => setEditing(true)}
                   disabled={loading}
@@ -439,7 +483,7 @@ export default function ApprovalCard({
                 >
                   <Edit3 size={13} />
                   <span>Edit &amp; Approve</span>
-                </button>
+                </button>}
 
                 <button
                   type="button"
@@ -470,11 +514,12 @@ export default function ApprovalCard({
       {/* Confirmation Dialogs */}
       {confirmingApprove && (
         <ConfirmDialog
-          title="Approve this leave request?"
-          items={request.paidBalances.map(({ label, remaining }) =>
+          title={isAdvance ? 'Approve these dates in advance?' : 'Approve this leave request?'}
+          items={isAdvance ? undefined : request.paidBalances.map(({ label, remaining }) =>
             `${label} · ${remaining === null ? 'Balance unavailable' : `${formatDays.format(remaining)} days available`}`
           )}
-          message={alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${formatDateRange(request.startDate, request.endDate)}?`}
+          message={isAdvance ? 'The dates will be approved now. The paid balance is confirmed after rollover.' :
+            alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${formatDateRange(request.startDate, request.endDate)}?`}
           confirmLabel="Yes, approve"
           cancelLabel="Cancel"
           onConfirm={() => handleApprove()}

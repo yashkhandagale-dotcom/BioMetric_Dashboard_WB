@@ -46,8 +46,7 @@ export default function ApplyLeaveDrawer({
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-elevated)]/50 shrink-0">
           <div>
-            <h3 className="text-[var(--text-primary)] font-bold text-base">Apply for Leave</h3>
-            <p className="text-xs text-[var(--text-muted)] mt-0.5">Submit a planned, casual, sick, or half-day leave request</p>
+            <h3 className="text-[var(--text-primary)] font-bold text-base">{initialValues?.requestId ? 'Edit Leave Request' : 'Apply for Leave'}</h3>
           </div>
           <button
             type="button"

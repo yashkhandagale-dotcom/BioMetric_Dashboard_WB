@@ -5,7 +5,7 @@ import { getEffectiveApproverId } from '@/lib/leaveSupabase/organization';
 function approvalRequestTable(notification: { type: string; title: string }) {
   const title = notification.title.toLowerCase();
   if (notification.type === 'wfh_submitted') return 'wfh_requests';
-  if (notification.type === 'leave_submitted') return 'leave_requests';
+  if (notification.type === 'leave_submitted' || notification.type === 'leave_start_pending') return 'leave_requests';
   if (notification.type === 'leave_reminder') {
     if (title.includes('requested a day be regularised') || title.includes('regularisation request is waiting on you')) {
       return 'leave_regularisations';
@@ -64,6 +64,7 @@ export async function GET(_req: NextRequest) {
   }
 
   const allowedEmployees = new Set<string>();
+  const assignedLeads = new Set<string>();
   const employeeIds = [...new Set(requests.values())].filter((id) => id !== actingEmployee.id);
   if (employeeIds.length > 0) {
     const { data: employees, error: employeeError } = await service.from('employees')
@@ -72,6 +73,7 @@ export async function GET(_req: NextRequest) {
     await Promise.all((employees ?? []).map(async (employee) => {
       const { approverId } = await getEffectiveApproverId(service, employee);
       if (approverId === actingEmployee.id) allowedEmployees.add(employee.id);
+      if (employee.reporting_lead_id === actingEmployee.id) assignedLeads.add(employee.id);
     }));
   }
 
@@ -79,7 +81,12 @@ export async function GET(_req: NextRequest) {
     const table = approvalRequestTable(notification);
     if (!table) return [{ ...notification, can_review: false, can_quick_approve: false }];
     const employeeId = requests.get(`${table}:${notification.leave_request_id}`);
-    if (!employeeId || !allowedEmployees.has(employeeId)) return [];
+    if (notification.type === 'leave_start_pending') {
+      if (actingEmployee.role !== 'hr_super_admin') return [];
+      return [{ ...notification, can_review: !!employeeId && employeeId !== actingEmployee.id, can_quick_approve: false }];
+    }
+    if (!employeeId || !(allowedEmployees.has(employeeId) ||
+      (table === 'leave_requests' && (assignedLeads.has(employeeId) || actingEmployee.role === 'hr_super_admin')))) return [];
     return [{
       ...notification,
       can_review: true,

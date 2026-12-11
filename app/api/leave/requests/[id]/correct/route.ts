@@ -64,6 +64,9 @@ export async function POST(
       { status: 400 }
     );
   }
+  if (['reserved', 'needs_review'].includes(request.advance_pl_state)) {
+    return NextResponse.json({ error: 'Review the advance paid balance before correcting this request.' }, { status: 409 });
+  }
 
   const prevTotalDays = Number(request.total_days);
   const nowIso = new Date().toISOString();

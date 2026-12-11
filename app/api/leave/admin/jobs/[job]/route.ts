@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
-import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
+import { getIndiaLeaveFY } from '@/lib/leaveSupabase/fyHelpers';
+import { settleAnnualLeave } from '@/lib/leaveSupabase/annualSettlement';
 import { sendLeaveReminder } from '@/lib/leaveSupabase/notifyLeaveEvent';
 import { runLeaveThresholdCheck } from '@/lib/leaveSupabase/thresholdCheck';
 import { runEscalationSweep } from '@/lib/leaveSupabase/attendanceEscalation';
@@ -11,76 +12,12 @@ const JOBS = ['annual-reset', 'pending-leave-reminders', 'leave-threshold-check'
 type Job = (typeof JOBS)[number];
 
 async function runAnnualReset(service: SupabaseClient, asOf: Date) {
-  // The FY that just ended, rolling into the current one — same 25-Mar
-  // cutover as everywhere else (getFYStartYear(asOf) - 1).
-  const oldFyStartYear = getFYStartYear(asOf) - 1;
-
-  const { data: employees, error: empError } = await service.from('employees').select('id');
-  if (empError) throw new Error(empError.message);
-
-  const { data: plType, error: plError } = await service.from('leave_types').select('id').eq('code', 'PL').single();
-  if (plError || !plType) throw new Error(plError?.message ?? 'PL leave type not found');
-
-  const results: { employeeId: string; ran: boolean; reason: string }[] = [];
-
-  for (const emp of employees ?? []) {
-    const { data: oldBalance } = await service
-      .from('leave_balances')
-      .select('id')
-      .eq('employee_id', emp.id)
-      .eq('leave_type_id', plType.id)
-      .eq('fy_start_year', oldFyStartYear)
-      .maybeSingle();
-
-    if (!oldBalance) {
-      results.push({ employeeId: emp.id, ran: false, reason: `No FY${oldFyStartYear} PL balance to reset` });
-      continue;
-    }
-
-    const { data: newBalance } = await service
-      .from('leave_balances')
-      .select('id')
-      .eq('employee_id', emp.id)
-      .eq('leave_type_id', plType.id)
-      .eq('fy_start_year', oldFyStartYear + 1)
-      .maybeSingle();
-
-    if (!newBalance) {
-      results.push({
-        employeeId: emp.id,
-        ran: false,
-        reason: `FY${oldFyStartYear + 1} balances not provisioned yet — run pro-ration/seeding first`,
-      });
-      continue;
-    }
-
-    // Idempotency guard: fn_annual_leave_reset always logs against the
-    // OLD fy's balance row with a note mentioning that FY, whether or not
-    // there was anything to carry forward/encash/lapse (all three reasons
-    // share the same "FY<old> close" phrasing) — so any existing
-    // carry_forward/encashment/lapse row for this balance means this
-    // employee's reset already ran.
-    const { data: existing } = await service
-      .from('balance_transactions')
-      .select('id')
-      .eq('leave_balance_id', oldBalance.id)
-      .in('reason', ['carry_forward', 'encashment', 'lapse'])
-      .limit(1);
-
-    if (existing && existing.length > 0) {
-      results.push({ employeeId: emp.id, ran: false, reason: `FY${oldFyStartYear} already reset` });
-      continue;
-    }
-
-    const { error: rpcError } = await service.rpc('fn_annual_leave_reset', {
-      p_employee_id: emp.id,
-      p_old_fy_start_year: oldFyStartYear,
-    });
-
-    results.push({ employeeId: emp.id, ran: !rpcError, reason: rpcError ? rpcError.message : 'Reset applied' });
-  }
-
-  return { job: 'annual-reset', oldFyStartYear, ranCount: results.filter((r) => r.ran).length, results };
+  const oldFyStartYear = getIndiaLeaveFY(asOf) - 1;
+  const results = await settleAnnualLeave(service, oldFyStartYear, asOf);
+  return {
+    job: 'annual-reset', oldFyStartYear, ranCount: results.filter((r) => r.posted).length,
+    failureCount: results.filter((r) => !r.success).length, results,
+  };
 }
 
 // Feedback item #11 — "If a leave application remains unapproved for
@@ -98,7 +35,8 @@ async function runAnnualReset(service: SupabaseClient, asOf: Date) {
 // 'leave_reminder' notification referencing it was already created
 // today, so re-running this job the same day never double-sends.
 async function runPendingLeaveReminders(service: SupabaseClient, asOf: Date) {
-  const today = asOf.toISOString().slice(0, 10);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(asOf);
+  const startOfToday = new Date(`${today}T00:00:00+05:30`).toISOString();
   const fortyEightHoursAgo = new Date(asOf.getTime() - 48 * 60 * 60 * 1000).toISOString();
 
   // Overdue if leave start date has arrived (today >= start_date) OR
@@ -118,7 +56,6 @@ async function runPendingLeaveReminders(service: SupabaseClient, asOf: Date) {
   const results: { requestId: string; sent: boolean; reason: string }[] = [];
 
   for (const req of overdueRequests) {
-    const startOfToday = `${today}T00:00:00.000Z`;
     const { data: alreadySentToday } = await service
       .from('notifications')
       .select('id')
@@ -165,7 +102,14 @@ async function runJob(job: Job) {
   const service = createLeaveServiceClient();
   const now = new Date();
   if (job === 'annual-reset') return runAnnualReset(service, now);
-  if (job === 'pending-leave-reminders') return runPendingLeaveReminders(service, now);
+  if (job === 'pending-leave-reminders') {
+    const [reminders, alerts] = await Promise.all([
+      runPendingLeaveReminders(service, now),
+      service.rpc('fn_alert_hr_for_started_pending_leave', { p_as_of: now.toISOString() }),
+    ]);
+    if (alerts.error) throw new Error(`Could not send the HR leave-start alerts: ${alerts.error.message}`);
+    return { ...reminders, hrAlertCount: alerts.data ?? 0 };
+  }
   if (job === 'attendance-escalation-sweep') return runAttendanceEscalationSweepJob(service);
   return runLeaveThresholdCheckJob(service, now);
 }

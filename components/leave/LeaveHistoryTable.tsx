@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import ConfirmDialog from '../ConfirmDialog';
 import type { ApplyLeaveInitialValues } from './ApplyLeaveForm';
+import ApplyLeaveDrawer from './ApplyLeaveDrawer';
 import { formatOrdinalDateRange } from '@/lib/dateFormat';
 import { consolidateLeaveRows } from '@/lib/workingDaysCalculator';
 import {
@@ -21,6 +22,7 @@ import {
   formatMonthHeader,
 } from './history/leaveHistoryTypes';
 import LeaveCorrectionModal from './history/LeaveCorrectionModal';
+import RequestLeaveCorrection from './history/RequestLeaveCorrection';
 import LeaveHistoryRowItem from './history/LeaveHistoryRowItem';
 
 // Re-export type for existing consumers
@@ -44,13 +46,52 @@ export default function LeaveHistoryTable({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [correctingRow, setCorrectingRow] = useState<LeaveHistoryRow | null>(null);
+  const [editingRow, setEditingRow] = useState<LeaveHistoryRow | null>(null);
+  const [requestingCorrection, setRequestingCorrection] = useState<LeaveHistoryRow | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [groupByMonth, setGroupByMonth] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
 
-  const displayRows = useMemo(() => consolidateLeaveRows(rows), [rows]);
+  const displayRows = useMemo(() => {
+    if (!showActions) {
+      const individual = rows.filter((row) => row.mixedLeaveGroupId || row.advancePlState);
+      if (!individual.length) return consolidateLeaveRows(rows);
+      return [...consolidateLeaveRows(rows.filter((row) => !row.mixedLeaveGroupId && !row.advancePlState)), ...individual]
+        .sort((a, b) => b.startDate.localeCompare(a.startDate));
+    }
+    const groups = new Map<string, LeaveHistoryRow[]>();
+    for (const row of rows) {
+      if (!row.mixedLeaveGroupId) continue;
+      const parts = groups.get(row.mixedLeaveGroupId) ?? [];
+      parts.push(row);
+      groups.set(row.mixedLeaveGroupId, parts);
+    }
+    const single = rows.filter((row) => !row.mixedLeaveGroupId);
+    if (!groups.size) return single;
+    for (const [rootId, parts] of groups) {
+      parts.sort((a, b) => a.startDate.localeCompare(b.startDate) ||
+        (a.halfDaySession ?? '').localeCompare(b.halfDaySession ?? ''));
+      const root = parts.find((part) => part.id === rootId) ?? parts[0];
+      const activeParts = parts.filter((part) => part.status !== 'cancelled');
+      single.push({
+        ...root,
+        status: activeParts.length ? 'approved' : 'cancelled',
+        startDate: parts[0].startDate,
+        endDate: parts[parts.length - 1].endDate,
+        totalDays: activeParts.reduce((sum, part) => sum + part.totalDays, 0),
+        isHalfDay: false,
+        mixedLeaveParts: parts,
+      });
+    }
+    return single.sort((a, b) => b.startDate.localeCompare(a.startDate));
+  }, [rows, showActions]);
+  const cancellingPart = confirmingId
+    ? rows.find((row) => row.id === confirmingId && row.mixedLeaveGroupId && row.leaveTypeCode === 'LWP')
+    : null;
+  const cancellingReservation = confirmingId && rows.some((row) => row.id === confirmingId &&
+    (row.advancePlState === 'reserved' || row.advancePlState === 'needs_review'));
 
   // Check if every row in the dataset belongs to the same employee.
   const isSingleEmployee = useMemo(() => {
@@ -305,6 +346,8 @@ export default function LeaveHistoryTable({
                             onCancel={setConfirmingId}
                             onReapply={handleReapply}
                             onCorrect={setCorrectingRow}
+                            onEdit={setEditingRow}
+                            onRequestCorrection={setRequestingCorrection}
                           />
                         ))}
                       </React.Fragment>
@@ -324,6 +367,8 @@ export default function LeaveHistoryTable({
                         onCancel={setConfirmingId}
                         onReapply={handleReapply}
                         onCorrect={setCorrectingRow}
+                        onEdit={setEditingRow}
+                        onRequestCorrection={setRequestingCorrection}
                       />
                     ))
                   )}
@@ -392,8 +437,11 @@ export default function LeaveHistoryTable({
       {/* Confirmation Modal for Cancel/Withdraw */}
       {confirmingId && (
         <ConfirmDialog
-          title="Cancel this leave request?"
-          message="This will withdraw the request. If it was already approved, the debited days will be credited back to your balance."
+          title={cancellingPart ? 'Cancel this unpaid day?' : 'Cancel this leave request?'}
+          message={cancellingPart
+            ? `Remove ${cancellingPart.totalDays} unpaid day(s) on ${cancellingPart.startDate}${cancellingPart.halfDaySession ? ` (${cancellingPart.halfDaySession})` : ''}? Your other approved leave stays in place.`
+            : cancellingReservation ? 'This cancels the approved dates and releases the projected PL reservation.'
+              : 'This will withdraw the request. If it was already approved, the debited days will be credited back to your balance.'}
           confirmLabel={busyId === confirmingId ? 'Cancelling…' : 'Yes, cancel it'}
           cancelLabel="Keep it"
           onConfirm={() => handleConfirmCancel(confirmingId)}
@@ -412,6 +460,23 @@ export default function LeaveHistoryTable({
           }}
         />
       )}
+      {editingRow && (
+        <ApplyLeaveDrawer
+          initialValues={{
+            requestId: editingRow.id,
+            startDate: editingRow.startDate,
+            endDate: editingRow.endDate,
+            isHalfDay: editingRow.isHalfDay,
+            halfDaySession: editingRow.halfDaySession === 'PM' ? 'PM' : 'AM',
+            leaveTypeCode: editingRow.leaveTypeCode as ApplyLeaveInitialValues['leaveTypeCode'],
+            totalDays: editingRow.totalDays,
+            ...editingRow.pendingDetails,
+          }}
+          onClose={() => setEditingRow(null)}
+          onSuccess={() => { setEditingRow(null); refresh(); }}
+        />
+      )}
+      {requestingCorrection && <RequestLeaveCorrection row={requestingCorrection} onClose={() => setRequestingCorrection(null)} />}
     </div>
   );
 }

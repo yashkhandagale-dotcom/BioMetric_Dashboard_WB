@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getFYStartYear, formatFYLabel } from '../lib/leaveSupabase/fyHelpers.ts';
+import { getFYStartYear, formatFYLabel, getIndiaLeaveFY, getEncashmentSalaryMonth } from '../lib/leaveSupabase/fyHelpers.ts';
 
 test('getFYStartYear correctly partitions before and after March 25th', () => {
   // 24th March 2026 is the last day of FY 2025
@@ -24,5 +24,14 @@ test('formatFYLabel correctly formats fiscal year string', () => {
   assert.equal(formatFYLabel(2025), 'FY 2025-26');
   assert.equal(formatFYLabel(2026), 'FY 2026-27');
   assert.equal(formatFYLabel(2029), 'FY 2029-30');
+});
+
+test('annual leave rollover uses midnight in India on March 25', () => {
+  assert.equal(getIndiaLeaveFY(new Date('2027-03-24T18:29:59Z')), 2026);
+  assert.equal(getIndiaLeaveFY(new Date('2027-03-24T18:30:00Z')), 2027);
+});
+
+test('encashment belongs to March salary of the year the leave cycle ends', () => {
+  assert.equal(getEncashmentSalaryMonth(2026), 'March 2027');
 });
 

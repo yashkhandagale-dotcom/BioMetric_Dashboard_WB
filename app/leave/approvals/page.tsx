@@ -1,4 +1,7 @@
 import { redirect } from 'next/navigation';
+import { Suspense } from 'react';
+import LeaveCorrectionQueue from '@/components/leave/LeaveCorrectionQueue';
+import AdvancePlReviewQueue from '@/components/leave/AdvancePlReviewQueue';
 import { ClipboardCheck, AlertCircle } from 'lucide-react';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -69,11 +72,14 @@ type RegularisationQueueRow = {
 };
 
 export default async function LeaveApprovalsHome({ searchParams }: {
-  searchParams: Promise<{ page?: string; kind?: string; search?: string; department?: string }>;
+  searchParams: Promise<{ page?: string; kind?: string; search?: string; department?: string; correctionPage?: string; leaveRequestId?: string }>;
 }) {
   const params = await searchParams;
   const requestedPage = Math.max(1, Number.parseInt(params.page ?? '', 10) || 1);
-  const selectedKind = KINDS.find((kind) => kind === params.kind) ?? 'all';
+  const focusedLeaveId = typeof params.leaveRequestId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.leaveRequestId)
+    ? params.leaveRequestId : undefined;
+  const selectedKind = focusedLeaveId ? 'leave' : KINDS.find((kind) => kind === params.kind) ?? 'all';
   const employee = await getCurrentEmployee();
   if (!employee) {
     redirect('/leave/login');
@@ -125,6 +131,7 @@ export default async function LeaveApprovalsHome({ searchParams }: {
         .select('id, employee_id, exception_date, exception_type, first_punch, last_punch, employee_note, updated_at, employees!attendance_exceptions_employee_id_fkey!inner(full_name, employee_code, department)', options)
         .eq('employee_choice', 'missed_punch').order('exception_date', { ascending: false }).order('id'),
     };
+    if (focusedLeaveId) queries.leave.eq('id', focusedLeaveId);
     if (bulkAvailable) queries.regularisation.is('bulk_parent_id', null);
     for (const kind of KINDS) {
       const query = queries[kind];
@@ -278,8 +285,12 @@ export default async function LeaveApprovalsHome({ searchParams }: {
         </div>
       )}
 
+      <Suspense fallback={null}>
+        {isHr && <AdvancePlReviewQueue />}
+        <LeaveCorrectionQueue employee={employee} page={Math.max(1, Number.parseInt(params.correctionPage ?? '', 10) || 1)} />
+      </Suspense>
       <ApprovalsList
-        key={JSON.stringify([selectedKind, page, search, department])}
+        key={JSON.stringify([selectedKind, page, search, department, focusedLeaveId])}
         queue={{ kind: selectedKind, page, totalRows, counts, search, department, departments, pageSize: PAGE_SIZE }}
         requests={requests}
         wfhRequests={wfhRequests}
@@ -289,6 +300,7 @@ export default async function LeaveApprovalsHome({ searchParams }: {
         canApprove={canApprove}
         canApproveAsHrSuperAdmin={isHrSuperAdmin}
         canRemind={canRemind}
+        focusedLeaveId={focusedLeaveId}
       />
     </div>
   );

@@ -31,6 +31,8 @@ import { selectAllRows } from '@/lib/attendanceExceptions';
 // of wide-range query that bug already bit once for attendance_records.
 
 type HistoryRow = {
+  advance_pl_state: 'reserved' | 'confirmed' | 'needs_review' | null;
+  mixed_leave_group_id: string | null;
   id: string;
   start_date: string;
   end_date: string;
@@ -107,7 +109,7 @@ export async function GET(req: NextRequest) {
         .select(
           `
           id, start_date, end_date, is_half_day, half_day_session, total_days,
-          status, source, is_lwp_override, applied_on, corrected_by, correction_reason,
+          status, source, is_lwp_override, applied_on, corrected_by, correction_reason, mixed_leave_group_id, advance_pl_state,
           employees!leave_requests_employee_id_fkey ( id, full_name, employee_code, department, office ),
           leave_types ( code, display_name ),
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
@@ -154,6 +156,8 @@ export async function GET(req: NextRequest) {
         totalDays: r.total_days,
         status: r.status,
         isLwpOverride: r.is_lwp_override,
+        mixedLeaveGroupId: r.mixed_leave_group_id,
+        advancePlState: r.advance_pl_state,
         appliedOn: r.applied_on,
         // No standalone "recorded by" column exists on leave_requests —
         // every entry today comes through the HR-manual path (source

@@ -11,8 +11,10 @@ import MissedPunchApprovalCard, { PendingMissedPunchRequest } from './MissedPunc
 
 type RequestKind = 'all' | 'leave' | 'wfh' | 'regularisation' | 'missed_punch';
 
-type ApprovalDetails = Pick<PendingApprovalRequest, 'reason' | 'isLwpOverride' | 'lwpOverrideReason' | 'paidBalances'>;
-export type ApprovalRequestSummary = Omit<PendingApprovalRequest, keyof ApprovalDetails>;
+type ApprovalDetails = Pick<PendingApprovalRequest, 'reason' | 'isLwpOverride' | 'lwpOverrideReason' | 'paidBalances' | 'projectedAdvancePl' |
+  'requestVersion' | 'overlapWarning' | 'startDate' | 'endDate' | 'totalDays' | 'isHalfDay' | 'halfDaySession' | 'leaveTypeCode' | 'leaveTypeLabel' | 'mixedLeaveDates' | 'mixedShortfalls'>;
+export type ApprovalRequestSummary = Omit<PendingApprovalRequest, 'reason' | 'isLwpOverride' | 'lwpOverrideReason' |
+  'paidBalances' | 'requestVersion' | 'overlapWarning' | 'mixedLeaveDates' | 'mixedShortfalls' | 'projectedAdvancePl'>;
 
 type CombinedItem =
   | { kind: 'leave'; id: string; data: ApprovalRequestSummary }
@@ -74,7 +76,7 @@ function LeaveRequestReview({ request, ...permissions }: {
     );
   }
   if (!details) return <p role="status" className="text-sm text-[var(--text-muted)]">Loading request and balances…</p>;
-  return <ApprovalCard request={{ ...request, ...details }} {...permissions} />;
+  return <ApprovalCard key={details.requestVersion} request={{ ...request, ...details }} {...permissions} />;
 }
 
 function Pagination({ page, totalPages, onChange }: { page: number; totalPages: number; onChange: (p: number) => void }) {
@@ -146,6 +148,7 @@ export default function ApprovalsList({
   canApprove,
   canApproveAsHrSuperAdmin,
   canRemind,
+  focusedLeaveId,
 }: {
   queue: Queue;
   requests: ApprovalRequestSummary[];
@@ -156,13 +159,14 @@ export default function ApprovalsList({
   canApprove: boolean;
   canApproveAsHrSuperAdmin: boolean;
   canRemind: boolean;
+  focusedLeaveId?: string;
 }) {
 
   const router = useRouter();
   const [isLoadingPage, startPageTransition] = useTransition();
   const [search, setSearch] = useState(queue.search);
   const [department, setDepartment] = useState(queue.department);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(focusedLeaveId ? `leave-${focusedLeaveId}` : null);
   const { kind, page, pageSize, totalRows, counts, departments } = queue;
   const allCount = counts.leave + counts.wfh + counts.regularisation + counts.missed_punch;
   const tabs: { key: RequestKind; label: string; count: number }[] = [

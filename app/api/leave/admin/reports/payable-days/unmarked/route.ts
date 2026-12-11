@@ -253,7 +253,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { year, month, employeeId, remindAll, excludedEmployeeIds } = body;
+    const { year, month, employeeId, remindAll, excludedEmployeeIds, includedEmployeeIds } = body;
 
     if (!year || !month) {
       return NextResponse.json({ error: 'year and month are required' }, { status: 400 });
@@ -306,7 +306,9 @@ export async function POST(req: NextRequest) {
     const targetEmployeeIds: string[] = [];
     if (remindAll) {
       const excluded = new Set(Array.isArray(excludedEmployeeIds) ? excludedEmployeeIds : []);
-      targetEmployeeIds.push(...Array.from(employeeItems.keys()).filter((id) => !excluded.has(id)));
+      const included = Array.isArray(includedEmployeeIds) ? new Set(includedEmployeeIds) : null;
+      targetEmployeeIds.push(...Array.from(employeeItems.keys()).filter((id) =>
+        !excluded.has(id) && (!included || included.has(id))));
     } else if (employeeId && employeeItems.has(employeeId)) {
       targetEmployeeIds.push(employeeId);
     } else {

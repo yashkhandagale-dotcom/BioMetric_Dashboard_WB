@@ -24,8 +24,15 @@ type HistoryRow = {
   source: string;
   is_lwp_override: boolean;
   applied_on: string;
+  updated_at: string;
   correction_reason: string | null;
   balance_allocation: Record<string, number> | null;
+  reason: string;
+  action_plan: string | null;
+  lwp_override_reason: string | null;
+  mixed_leave_group_id: string | null;
+  advance_pl_state: LeaveHistoryRow['advancePlState'];
+  approval_steps: { status: string; acted_on: string | null; comment: string | null; approver: { full_name: string } | null }[];
   employees: { id: string; full_name: string; employee_code: string; department: string; office: string } | null;
   leave_types: { code: string; display_name: string } | null;
   corrector: { full_name: string } | null;
@@ -53,7 +60,8 @@ async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient;
         .select(
           `
           id, start_date, end_date, is_half_day, half_day_session, total_days,
-          status, source, is_lwp_override, applied_on, correction_reason, balance_allocation,
+          status, source, is_lwp_override, applied_on, updated_at, correction_reason, balance_allocation, reason, action_plan, lwp_override_reason, mixed_leave_group_id, advance_pl_state,
+          approval_steps ( status, acted_on, comment, approver:employees!approval_steps_approver_id_fkey ( full_name ) ),
           employees!leave_requests_employee_id_fkey ( id, full_name, employee_code, department, office ),
           leave_types ( code, display_name ),
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
@@ -87,6 +95,16 @@ async function MyLeaveHistory({ supabase, employeeId }: { supabase: LeaveClient;
       correctedByName: (Array.isArray(r.corrector) ? r.corrector[0] : r.corrector)?.full_name ?? null,
       correctionReason: r.correction_reason,
       balanceAllocation: r.balance_allocation,
+      mixedLeaveGroupId: r.mixed_leave_group_id,
+      advancePlState: r.advance_pl_state,
+      lwpReason: r.lwp_override_reason,
+      pendingDetails: r.status === 'pending' && r.source === 'employee_apply'
+        ? { reason: r.reason, actionPlan: r.action_plan ?? '', requestVersion: r.updated_at } : undefined,
+      decision: (r.approval_steps ?? []).filter((step) => step.status === 'approved' || step.status === 'rejected')
+        .sort((a, b) => (b.acted_on ?? '').localeCompare(a.acted_on ?? '')).map((step) => ({
+          status: step.status, at: step.acted_on ?? r.updated_at, by: step.approver?.full_name ?? null,
+          reason: step.status === 'rejected' ? step.comment : r.lwp_override_reason ?? (r.leave_types?.code === 'LWP' ? r.reason : null),
+        }))[0],
     }));
 
   return (

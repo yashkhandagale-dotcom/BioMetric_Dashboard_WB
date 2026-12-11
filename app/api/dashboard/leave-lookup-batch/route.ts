@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
-import { mapTrackerLeaveType } from '@/lib/leaveSupabase/leaveTypeMap';
+import { combinePaidAndUnpaidHalves, mapTrackerLeaveType, type TrackerDayLeave } from '@/lib/leaveSupabase/leaveTypeMap';
 
 interface Item {
   employeeCode: string;
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
       const date = it.date;
       const { data, error } = await leaveService
         .from('leave_requests')
-        .select('id, start_date, end_date, is_half_day, reason, applied_on, leave_types(code), employees!leave_requests_employee_id_fkey!inner(employee_code, office)')
+        .select('id, start_date, end_date, is_half_day, mixed_leave_group_id, reason, applied_on, leave_types(code), employees!leave_requests_employee_id_fkey!inner(employee_code, office)')
         .eq('employees.employee_code', it.employeeCode)
         .lte('start_date', date)
         .gte('end_date', date)
@@ -48,12 +48,13 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
+      const resultByGroup = new Map<string, TrackerDayLeave>();
       for (const row of data ?? []) {
         const employee = Array.isArray(row.employees) ? row.employees[0] : row.employees;
         const leaveType = Array.isArray(row.leave_types) ? row.leave_types[0] : row.leave_types;
         if (!employee || !leaveType) continue;
         const { leaveType: mainType, halfDayLeaveType } = mapTrackerLeaveType(leaveType.code, !!row.is_half_day);
-        results.push({
+        const day: TrackerDayLeave = {
           employeeCode: employee.employee_code,
           officeCode: employee.office,
           date,
@@ -61,8 +62,13 @@ export async function POST(req: NextRequest) {
           halfDayLeaveType,
           markedAt: row.applied_on,
           note: row.reason ?? undefined,
-        });
+          mixedLeaveGroupId: row.mixed_leave_group_id,
+        };
+        const key = row.mixed_leave_group_id ?? row.id;
+        const previous = resultByGroup.get(key);
+        resultByGroup.set(key, combinePaidAndUnpaidHalves(previous, day) ?? previous ?? day);
       }
+      results.push(...resultByGroup.values());
     } catch (err) {
       // swallow and continue
       continue;

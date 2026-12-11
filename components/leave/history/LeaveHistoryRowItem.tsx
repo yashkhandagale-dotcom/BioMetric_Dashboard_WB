@@ -25,6 +25,8 @@ export interface LeaveHistoryRowItemProps {
   onCancel: (id: string) => void;
   onReapply: (row: LeaveHistoryRow) => void;
   onCorrect: (row: LeaveHistoryRow) => void;
+  onEdit: (row: LeaveHistoryRow) => void;
+  onRequestCorrection: (row: LeaveHistoryRow) => void;
 }
 
 export default function LeaveHistoryRowItem({
@@ -39,14 +41,19 @@ export default function LeaveHistoryRowItem({
   onCancel,
   onReapply,
   onCorrect,
+  onEdit,
+  onRequestCorrection,
 }: LeaveHistoryRowItemProps) {
   const alreadyStarted = r.status !== 'pending' && r.startDate <= todayYMD();
   const showCancel =
-    (showActions || allowHrCancel) &&
+    !r.mixedLeaveParts && (showActions || allowHrCancel) &&
     (r.status === 'pending' || r.status === 'approved' || r.status === 'auto_lwp');
   const appliedBalances = Object.entries(r.balanceAllocation ?? {}).filter(([, days]) => days > 0);
   const showReapply = showActions && r.status === 'rejected';
-  const showCorrect = hrCorrection && (r.status === 'approved' || r.status === 'auto_lwp');
+  const waitingForPaidBalance = r.advancePlState === 'reserved' || r.advancePlState === 'needs_review';
+  const showCorrect = hrCorrection && !waitingForPaidBalance && (r.status === 'approved' || r.status === 'auto_lwp');
+  const unpaidParts = r.mixedLeaveParts?.filter((part) => part.leaveTypeCode === 'LWP') ?? [];
+  const unpaidDays = unpaidParts.reduce((sum, part) => sum + (part.status === 'approved' ? part.totalDays : 0), 0);
 
   return (
     <tr className="hover:bg-[var(--bg-surface)]/60 transition-colors group">
@@ -91,6 +98,9 @@ export default function LeaveHistoryRowItem({
       {/* Leave Type */}
       <td className="py-3 px-4 align-top">
         {leaveTypeBadge(r.leaveTypeCode, r.leaveTypeLabel)}
+        {r.mixedLeaveParts && (
+          <p className="mt-1 text-xs text-[var(--text-muted)]">{r.totalDays - unpaidDays} paid · {unpaidDays} unpaid</p>
+        )}
         {appliedBalances.some(([code]) => code !== r.leaveTypeCode) && (
           <p className="mt-1 text-[10px] text-[var(--text-muted)]">
             {appliedBalances.map(([code, days]) => `${days} ${code}`).join(' + ')}
@@ -114,7 +124,7 @@ export default function LeaveHistoryRowItem({
               </span>
             )}
 
-            {!r.isHalfDay && !r.isLwpOverride && (
+            {!r.isHalfDay && !r.isLwpOverride && !r.mixedLeaveParts && (
               <span className="text-[11px] text-[var(--text-muted)]">Standard full day</span>
             )}
           </div>
@@ -122,6 +132,12 @@ export default function LeaveHistoryRowItem({
           <p className="text-[10px] text-[var(--text-muted)]">
             Applied {formatOrdinalDate(r.appliedOn)} · {r.recordedBy}
           </p>
+          {r.mixedLeaveParts && <ul className="space-y-1 text-xs text-[var(--text-muted)]">
+            {unpaidParts.map((part) => (
+              <li key={part.id}>LWP · {part.startDate}{part.halfDaySession ? ` (${part.halfDaySession})` : ''}{part.status === 'cancelled' ? ' · Cancelled' : ''}</li>
+            ))}
+            {unpaidParts[0]?.lwpReason && <li>Reason · {unpaidParts[0].lwpReason}</li>}
+          </ul>}
         </div>
       </td>
 
@@ -135,6 +151,19 @@ export default function LeaveHistoryRowItem({
           >
             {r.status === 'cancelled' && r.correctedByName ? 'Reversed by HR' : statusLabel(r.status)}
           </span>
+          {r.decision && (
+            <div className="text-xs text-[var(--text-muted)]">
+              {statusLabel(r.decision.status)}{r.decision.by ? ` by ${r.decision.by}` : ''} · {new Date(r.decision.at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}
+              {r.decision.reason && <p>{r.decision.reason}</p>}
+            </div>
+          )}
+          {r.status === 'approved' && r.advancePlState && (
+            <p className="text-xs text-[var(--text-muted)]">
+              {r.advancePlState === 'reserved' ? 'Dates approved · paid days pending March 25 rollover'
+                : r.advancePlState === 'needs_review' ? 'Dates approved · paid balance awaiting HR review'
+                  : 'Paid Planned Leave confirmed'}
+            </p>
+          )}
 
           {r.status === 'cancelled' && r.correctedByName && (
             <InfoTooltip
@@ -151,6 +180,27 @@ export default function LeaveHistoryRowItem({
       {hasActionsColumn && (
         <td className="py-3 px-4 align-top text-right">
           <div className="flex items-center justify-end gap-1.5 flex-wrap">
+            {showActions && r.pendingDetails && (
+              <button type="button" onClick={() => onEdit(r)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[var(--accent)] bg-[var(--accent)]/10">
+                Edit
+              </button>
+            )}
+            {showActions && !r.mixedLeaveParts && !waitingForPaidBalance && (r.status === 'approved' || r.status === 'auto_lwp') && (
+              <button type="button" onClick={() => onRequestCorrection(r)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[var(--accent)] bg-[var(--accent)]/10">
+                Request correction
+              </button>
+            )}
+            {showActions && unpaidParts.filter((part) => part.status === 'approved').map((part) => (
+              part.startDate > todayYMD()
+                ? <button key={part.id} type="button" onClick={() => onCancel(part.id)} disabled={busyId === part.id}
+                    className="rounded-lg bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 disabled:opacity-40">
+                    Cancel unpaid · {part.startDate}{part.halfDaySession ? ` (${part.halfDaySession})` : ''}
+                  </button>
+                : <button key={part.id} type="button" onClick={() => onRequestCorrection(part)}
+                    className="rounded-lg bg-[var(--accent)]/10 px-2.5 py-1 text-xs font-semibold text-[var(--accent)]">
+                    Request correction · {part.startDate}
+                  </button>
+            ))}
             {showCancel && (
               <button
                 type="button"
@@ -185,7 +235,7 @@ export default function LeaveHistoryRowItem({
             )}
           </div>
 
-          {rowError?.id === r.id && (
+          {rowError && (rowError.id === r.id || r.mixedLeaveParts?.some((part) => part.id === rowError.id)) && (
             <p className="text-red-500 text-[10px] mt-1 text-right font-medium">{rowError.message}</p>
           )}
         </td>

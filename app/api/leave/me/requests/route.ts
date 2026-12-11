@@ -49,6 +49,8 @@ export async function POST(req: NextRequest) {
     day_breakdown,
     reason,
     action_plan,
+    request_id,
+    request_version,
   }: {
     leave_type_code?: string;
     start_date?: string;
@@ -59,6 +61,8 @@ export async function POST(req: NextRequest) {
     day_breakdown?: { date: string; isHalfDay: boolean; session?: 'AM' | 'PM' }[];
     reason?: string;
     action_plan?: string;
+    request_id?: string;
+    request_version?: string;
   } = body;
 
   if (!leave_type_code || !start_date || !reason) {
@@ -69,6 +73,9 @@ export async function POST(req: NextRequest) {
   }
   if (!VALID_CODES.includes(leave_type_code as TrackerLeaveTypeCode)) {
     return NextResponse.json({ error: `leave_type_code must be one of ${VALID_CODES.join(', ')}` }, { status: 400 });
+  }
+  if (request_id && (typeof request_version !== 'string' || !Number.isFinite(Date.parse(request_version)))) {
+    return NextResponse.json({ error: 'Refresh your leave history before editing this request.' }, { status: 400 });
   }
   if (is_half_day && total_days === 0.5 && half_day_session !== 'AM' && half_day_session !== 'PM') {
     return NextResponse.json({ error: 'half_day_session (AM or PM) is required when is_half_day is true' }, { status: 400 });
@@ -90,6 +97,8 @@ export async function POST(req: NextRequest) {
     actionPlan: action_plan,
     source: 'self_apply',
     actingEmployeeId: me.id,
+    existingRequestId: request_id,
+    expectedEditUpdatedAt: request_version,
   });
 
   if (result.violation) {
@@ -108,6 +117,6 @@ export async function POST(req: NextRequest) {
       converted_to_lwp: result.convertedToLwp,
       policy_notes: result.policyNotes,
     },
-    { status: 201 }
+    { status: request_id ? 200 : 201 }
   );
 }

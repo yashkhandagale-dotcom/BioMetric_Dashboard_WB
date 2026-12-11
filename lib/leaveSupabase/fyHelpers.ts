@@ -17,3 +17,12 @@ export function getFYStartYear(date: Date = new Date()): number {
 export function formatFYLabel(fyStartYear: number): string {
   return `FY ${fyStartYear}-${String(fyStartYear + 1).slice(-2)}`;
 }
+
+export function getIndiaLeaveFY(asOf: Date = new Date()): number {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(asOf);
+  return getFYStartYear(new Date(`${today}T12:00:00`));
+}
+
+export function getEncashmentSalaryMonth(fyStartYear: number): string {
+  return `March ${fyStartYear + 1}`;
+}
