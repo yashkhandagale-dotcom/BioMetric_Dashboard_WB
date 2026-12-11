@@ -95,7 +95,7 @@ export function getPaidLeaveLockReason(
 // applies if probation doesn't already trigger (an employee can't
 // realistically be both, but probation is the more specific/earlier
 // condition so it takes priority if both were somehow true).
-export function getAutoLwpConversionReason(
+export function getPaidLeaveRestrictionReason(
   employee: EmployeeForConversionCheck,
   requestStartDate: string,
   // See getProbationLwpReason's comment — sourced from
@@ -171,7 +171,7 @@ function otherRowCode(row: OtherLeaveRow): string | null {
  * employee of a DIFFERENT leave_type_code. Returns an advisory note
  * string, or null if nothing to flag. Call this with the employee's
  * ORIGINALLY requested leave type code — even if that request is then
- * auto-converted to LWP by 2b/2c, adjacency is still evaluated against
+ * later approved as LWP, adjacency is still evaluated against
  * what was actually requested (per section 2b's ordering note).
  */
 export async function checkCombiningLeaves(

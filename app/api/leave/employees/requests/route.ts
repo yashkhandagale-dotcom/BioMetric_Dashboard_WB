@@ -16,14 +16,14 @@ export async function POST(req: NextRequest) {
 
   const { data: actingEmployee } = await sessionClient
     .from('employees')
-    .select('role')
+    .select('id, role')
     .eq('auth_user_id', user.id)
     .maybeSingle();
-  if (actingEmployee?.role !== 'hr_super_admin') {
+  if (!actingEmployee || !['hr_super_admin', 'manager', 'lead'].includes(actingEmployee.role)) {
     return NextResponse.json({ error: 'You do not have permission to record leave.' }, { status: 403 });
   }
 
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const {
     employee_id,
     leave_type_code,
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     preview?: boolean;
   } = body;
 
-  if (!employee_id || !leave_type_code || !start_date || (preview !== true && !reason?.trim())) {
+  if (!employee_id || !leave_type_code || !start_date || (preview !== true && (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000))) {
     return NextResponse.json(
       { error: 'Missing required fields: employee_id, leave_type_code, start_date, reason' },
       { status: 400 }
@@ -58,6 +58,18 @@ export async function POST(req: NextRequest) {
   }
   if (!VALID_CODES.includes(leave_type_code as TrackerLeaveTypeCode)) {
     return NextResponse.json({ error: `leave_type_code must be one of ${VALID_CODES.join(', ')}` }, { status: 400 });
+  }
+  let approverRole: 'hr' | 'manager' | 'lead' = 'hr';
+  if (leave_type_code === 'LWP') {
+    const { data, error } = await createLeaveServiceClient().rpc('fn_lwp_reviewer_role', {
+      p_actor: actingEmployee.id,
+      p_employee: employee_id,
+    });
+    if (error) return NextResponse.json({ error: reportPublicError(error, 'verify LWP reviewer') }, { status: 500 });
+    if (!data) return NextResponse.json({ error: 'Only an assigned reviewer can mark Leave Without Pay.' }, { status: 403 });
+    approverRole = data;
+  } else if (actingEmployee.role !== 'hr_super_admin') {
+    return NextResponse.json({ error: 'Only HR Super Admin can record paid leave.' }, { status: 403 });
   }
   if (preview === true) {
     const result = await previewLeavePolicy({
@@ -73,21 +85,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'half_day_session (AM or PM) is required when is_half_day is true' }, { status: 400 });
   }
 
-  // Who is recording this (for the synthetic approval_steps audit row) —
-  // resolved up front now, instead of at the very end as the pre-refactor
-  // inline version did, since applyLeavePolicyAndMutateBalance needs it
-  // as an input rather than something the route wires in after the fact.
-  // Same lookup, same fallback (skip the audit row if unresolved) as
-  // before — just earlier in the sequence, which has no effect on the
-  // outcome.
-  const service = createLeaveServiceClient();
-  const { data: hrEmployee } = await service
-    .from('employees')
-    .select('id')
-    .eq('auth_user_id', user.id)
-    .maybeSingle();
-  const hrEmployeeId: string | null = hrEmployee?.id ?? null;
-
   const result = await applyLeavePolicyAndMutateBalance({
     employeeId: employee_id,
     leaveTypeCode: leave_type_code as TrackerLeaveTypeCode,
@@ -95,10 +92,11 @@ export async function POST(req: NextRequest) {
     endDate: end_date ?? null,
     isHalfDay: !!is_half_day,
     halfDaySession: is_half_day ? half_day_session : undefined,
-    reason: reason!,
+    reason: reason!.trim(),
     actionPlan: action_plan,
     source: 'hr_manual',
-    actingEmployeeId: hrEmployeeId,
+    actingEmployeeId: actingEmployee.id,
+    approverRole,
   });
 
   if (result.violation) {

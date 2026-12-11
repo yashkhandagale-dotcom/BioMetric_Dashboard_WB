@@ -3,8 +3,6 @@ import { getEffectiveApproverId } from './organization';
 import { insertLeaveNotification } from './notifyLeaveEvent';
 import {
   applyLeavePolicyAndMutateBalance,
-  createSystemAutoLwpRequest,
-  convertPendingRequestToAutoLwp,
 } from './applyLeavePolicyAndMutateBalance';
 import { createEmployeeRegularisationRequest, notifyEmployeeRegularisationRequest } from './regularisation';
 import type { TrackerLeaveTypeCode } from './leaveTypeMap';
@@ -21,8 +19,6 @@ import { hasBulkRegularisationSchema } from '../bulkRegularisation';
 //   sendEscalationReminder — the one function both the daily cron and
 //     the manual "Remind now" button call, for either escalation stage
 //     (§C.5's "hybrid reminder delivery").
-//   ackEscalationToLwp — HR's ACK action, gated on reminder_count >= 3,
-//     always converts to LWP (§C.4).
 //
 // Reminder cadence (added on top of the original design, per HR
 // feedback): every call to sendEscalationReminder passes a `trigger` —
@@ -35,14 +31,6 @@ import { hasBulkRegularisationSchema } from '../bulkRegularisation';
 // 25th) for any target whose relevant date falls on or before that day
 // of the month — see checkReminderGate below.
 //
-// The manager-rejection auto-LWP hooks (§C.5's "rejecting IS a
-// decision — no reminder wait needed") live in
-// applyLeavePolicyAndMutateBalance.ts instead (applyAutoLwpForRejectedRequest,
-// called internally from rejectExistingRequest) and are re-exported
-// from here where regularisation-specific (applyAutoLwpForRejectedRegularisation)
-// — see the comment near that re-export below for why the split.
-// =====================================================================
-
 export type EscalationTargetType = 'attendance_exception_unmarked' | 'leave_request_pending' | 'regularisation_pending';
 
 export type AttendanceExceptionChoice = 'missed_punch' | 'half_day' | 'regularise';
@@ -625,7 +613,7 @@ export async function sendEscalationReminder(
       recipient_employee_id: exception.employee_id,
       type: 'leave_reminder',
       title: isFinal ? 'Final reminder: please resolve your flagged attendance day' : 'Reminder: please resolve your flagged attendance day',
-      body: `${exception.exception_date} is still unmarked. Go to My Leave to record it as a missed punch, an actual half day, or request regularisation.${isFinal ? ' This is the final reminder before it may be converted to Leave Without Pay.' : ''}`,
+      body: `${exception.exception_date} is still unmarked. Go to My Leave to record it as a missed punch, an actual half day, or request regularisation.${isFinal ? ' This is the final reminder. The issue stays open until a reviewer records a decision.' : ''}`,
       leave_request_id: null,
     });
 
@@ -665,7 +653,7 @@ export async function sendEscalationReminder(
       title: isFinal
         ? `Final reminder: ${emp?.full_name ?? 'an employee'}'s half-day request is waiting on you`
         : `Reminder: ${emp?.full_name ?? 'an employee'}'s half-day request is waiting on you`,
-      body: `A half-day request for ${request.start_date} is still pending your decision.${isFinal ? ' This is the final reminder before it may be converted to Leave Without Pay.' : ''}`,
+      body: `A half-day request for ${request.start_date} is still pending your decision.${isFinal ? ' This is the final reminder. The issue stays open until a reviewer records a decision.' : ''}`,
       leave_request_id: request.id,
     });
 
@@ -703,157 +691,13 @@ export async function sendEscalationReminder(
     title: isFinal
       ? `Final reminder: ${emp?.full_name ?? 'an employee'}'s regularisation request is waiting on you`
       : `Reminder: ${emp?.full_name ?? 'an employee'}'s regularisation request is waiting on you`,
-    body: `A regularisation request for ${reg.regularised_date} is still pending your decision.${isFinal ? ' This is the final reminder before it may be converted to Leave Without Pay.' : ''}`,
+    body: `A regularisation request for ${reg.regularised_date} is still pending your decision.${isFinal ? ' This is the final reminder. The issue stays open until a reviewer records a decision.' : ''}`,
     leave_request_id: reg.id,
   });
 
   return { ok: true, reminderCount: reminderCount ?? undefined, isFinalReminder: isFinal };
 }
 
-// ---------------------------------------------------------------------
-// ackEscalationToLwp — HR's ACK action (§C.4). The only way HR ever
-// finalizes an outcome themselves, and it always results in LWP — HR
-// can never approve a half-day or regularisation on someone else's
-// behalf. Gated on reminder_count >= 3 for the target.
-// ---------------------------------------------------------------------
-export interface AckResult {
-  ok: boolean;
-  error?: string;
-  leaveRequestId?: string | null;
-}
-
-export async function ackEscalationToLwp(
-  service: SupabaseClient,
-  targetType: EscalationTargetType,
-  targetId: string,
-  ackedBy: string
-): Promise<AckResult> {
-  const { data: reminder } = await service
-    .from('escalation_reminders')
-    .select('id, reminder_count, acked_at')
-    .eq('target_type', targetType)
-    .eq('target_id', targetId)
-    .maybeSingle();
-  if (!reminder) return { ok: false, error: 'No reminders have been sent for this yet.' };
-  if (reminder.acked_at) return { ok: false, error: 'This has already been converted to LWP.' };
-  if (reminder.reminder_count < 3) {
-    return { ok: false, error: `ACK is only available after 3 reminders (currently ${reminder.reminder_count}).` };
-  }
-
-  const ackNow = async () =>
-    service.from('escalation_reminders').update({ acked_by: ackedBy, acked_at: new Date().toISOString() }).eq('id', reminder.id);
-
-  if (targetType === 'attendance_exception_unmarked') {
-    const { data: exception } = await service
-      .from('attendance_exceptions')
-      .select('id, employee_id, exception_date, employee_choice, resolution')
-      .eq('id', targetId)
-      .maybeSingle();
-    if (!exception) return { ok: false, error: 'Attendance exception not found.' };
-    if (exception.employee_choice !== null || exception.resolution !== 'pending') {
-      return { ok: false, error: 'This day is no longer unmarked.' };
-    }
-    const coverage = await loadScheduledCoverage(service, exception.exception_date, exception.exception_date, exception.employee_id);
-    if (coverage.error) return { ok: false, error: 'Could not verify scheduled work for this day.' };
-    if (scheduledSessionForDate(coverage.rows, exception.exception_date)) {
-      return { ok: false, error: 'Scheduled work covers this date. Review any uncovered half-day in Payable Days.' };
-    }
-
-    const { requestId, error } = await createSystemAutoLwpRequest(service, {
-      employeeId: exception.employee_id,
-      date: exception.exception_date,
-      isHalfDay: false,
-      reason: 'Auto-converted to Leave Without Pay — no response after 3 reminders.',
-    });
-    if (error) return { ok: false, error };
-
-    await service
-      .from('attendance_exceptions')
-      .update({
-        resolution: 'lwp',
-        leave_request_id: requestId,
-        resolved_by: ackedBy,
-        resolved_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', exception.id);
-
-    await ackNow();
-    return { ok: true, leaveRequestId: requestId };
-  }
-
-  if (targetType === 'leave_request_pending') {
-    const { requestId, error } = await convertPendingRequestToAutoLwp(
-      service,
-      targetId,
-      'Auto-converted to Leave Without Pay — manager did not decide after 3 reminders.'
-    );
-    if (error) return { ok: false, error };
-
-    await service
-      .from('attendance_exceptions')
-      .update({ resolution: 'lwp', updated_at: new Date().toISOString() })
-      .eq('leave_request_id', targetId);
-
-    await ackNow();
-    return { ok: true, leaveRequestId: requestId };
-  }
-
-  // regularisation_pending
-  const bulkAvailable = await hasBulkRegularisationSchema(service);
-  const { data: reg } = await service
-    .from('leave_regularisations')
-    .select(bulkAvailable ? 'id, employee_id, regularised_date, status, bulk_dates, bulk_parent_id' : 'id, employee_id, regularised_date, status')
-    .eq('id', targetId)
-    .maybeSingle()
-    .overrideTypes<{ id: string; employee_id: string; regularised_date: string; status: string; bulk_dates?: string[] | null; bulk_parent_id?: string | null }, { merge: false }>();
-  if (!reg) return { ok: false, error: 'Regularisation request not found.' };
-  if (reg.bulk_dates || reg.bulk_parent_id) {
-    return { ok: false, error: 'This request needs a decision in Approvals.' };
-  }
-  if (reg.status !== 'pending') return { ok: false, error: 'This request is no longer pending.' };
-
-  const { requestId, error } = await createSystemAutoLwpRequest(service, {
-    employeeId: reg.employee_id,
-    date: reg.regularised_date,
-    isHalfDay: false,
-    reason: 'Auto-converted to Leave Without Pay — manager did not decide after 3 reminders.',
-  });
-  if (error) return { ok: false, error };
-
-  await service.from('leave_regularisations').update({ status: 'rejected' }).eq('id', reg.id);
-  await service
-    .from('attendance_exceptions')
-    .update({ resolution: 'lwp', leave_request_id: requestId, updated_at: new Date().toISOString() })
-    .eq('regularisation_id', targetId);
-
-  await ackNow();
-  return { ok: true, leaveRequestId: requestId };
-}
-
-// ---------------------------------------------------------------------
-// Manager-rejection auto-LWP for regularisations (§C.5) — the
-// leave_requests counterpart (applyAutoLwpForRejectedRequest) lives
-// directly inside applyLeavePolicyAndMutateBalance.ts's own
-// rejectExistingRequest, since that's the only function allowed to
-// write leave_requests rows (see that file's header comment).
-// leave_regularisations isn't a leave_requests row at all, so this one
-// has no such constraint, but it's kept alongside the LWP-writing
-// helpers in that same file rather than duplicated here. Re-exported so
-// the regularisation reject route can import everything Part-C-related
-// from this one module.
-// ---------------------------------------------------------------------
-export { applyAutoLwpForRejectedRegularisation } from './applyLeavePolicyAndMutateBalance';
-
-// ---------------------------------------------------------------------
-// Sweep — called by the daily cron job (see app/api/leave/admin/jobs)
-// to find every due target across both stages and fire
-// sendEscalationReminder('automatic') for it. "Due" is now enforced by
-// checkReminderGate above (reminder_interval_hours since last_reminder_at,
-// or the final_reminder_day override) rather than "once per cron run" —
-// sendEscalationReminder itself decides whether today's sweep pass
-// actually sends anything for a given target, so running the sweep more
-// than once a day (e.g. a retried cron) is still safe and won't double-send.
 // ---------------------------------------------------------------------
 export interface EscalationSweepResult {
   targetType: EscalationTargetType;

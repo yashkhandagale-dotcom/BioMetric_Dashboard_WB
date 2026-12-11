@@ -29,10 +29,8 @@ type HistoryRow = {
 // Single-login pivot — the manager/lead's read-only "Leave Tracker" view
 // (linked from /leave/approvals as "Leave Tracker (Team)"), the scoped
 // equivalent of what HR gets at /leave/admin: roster with live SL/CL/PL/
-// LWP balances, plus every leave request for the team. No record/edit/
-// approve actions anywhere on this page on purpose — approving happens on
-// /leave/approvals, recording leave is HR-only at /leave/admin. This page
-// only ever reads.
+// LWP balances, plus every leave request for the team. Pending leave is reviewed in Approvals. Assigned reviewers can separately
+// record explicit LWP in the roster.
 //
 // Scope: a manager's team is every employee/lead in a department they
 // manage (department_managers — see getManagedEmployeeIds's comment for
@@ -54,7 +52,7 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
   const employee = await getCurrentEmployee();
   const supabase = await createLeaveClient();
 
-  let reports: { id: string; full_name: string; employee_code: string; department: string; office: string }[] = [];
+  let reports: { id: string; full_name: string; employee_code: string; department: string; office: string; canMarkLwp?: boolean }[] = [];
   let reportsError: { message: string } | null = null;
 
   if (employee?.role === 'manager') {
@@ -64,13 +62,18 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
     } else if (employeeIds.length > 0) {
       const { data, error: fetchError } = await supabase
         .from('employees')
-        .select('id, full_name, employee_code, department, office')
+        .select('id, full_name, employee_code, department, office, reporting_manager_id')
         .in('id', employeeIds)
         .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
         .eq('is_deleted', false)
         .neq('employment_status', 'exited')
         .order('full_name');
-      reports = data ?? [];
+      const { data: assigned } = activeSection === 'roster'
+        ? await supabase.from('department_managers').select('department').eq('manager_id', employee.id)
+        : { data: [] };
+      const assignedDepartments = new Set((assigned ?? []).map(row => row.department));
+      reports = (data ?? []).map(row => ({ ...row, canMarkLwp: row.id !== employee.id &&
+        (row.reporting_manager_id === employee.id || assignedDepartments.has(row.department)) }));
       reportsError = fetchError;
     }
   } else {
@@ -82,7 +85,7 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
       .eq('is_deleted', false)
       .neq('employment_status', 'exited')
       .order('full_name');
-    reports = data ?? [];
+    reports = (data ?? []).map(row => ({ ...row, canMarkLwp: employee?.role === 'lead' && row.id !== employee.id }));
     reportsError = error;
   }
 

@@ -287,7 +287,7 @@ export default function ApplyLeaveForm({
             {requestId ? 'Changes saved' : 'Request submitted'} · {result.leave_request.total_days} day(s) awaiting approval.
           </Banner>
           {result.converted_to_lwp && (
-            <Banner tone="warning">This entry was auto-converted to Leave Without Pay (LWP) per policy.</Banner>
+            <Banner tone="warning">This entry was recorded as Leave Without Pay (LWP).</Banner>
           )}
           {result.policy_notes.length > 0 && (
             <Banner tone="warning" title="Policy advisory notes:">
@@ -546,7 +546,7 @@ export default function ApplyLeaveForm({
             {preview.notes.length > 0 && (
               <Banner
                 tone={preview.wouldBeLwp ? 'danger' : 'warning'}
-                title={preview.wouldBeLwp ? 'Policy Alert: Automatic LWP Conversion' : 'Policy Advisory Notes:'}
+                title={preview.wouldBeLwp ? 'Paid leave eligibility' : 'Policy Advisory Notes:'}
               >
                 <ul className="list-disc pl-4 space-y-1">
                   {preview.notes.map((note, i) => (

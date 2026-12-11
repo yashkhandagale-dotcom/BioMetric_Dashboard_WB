@@ -227,9 +227,8 @@ async function handleReport(req: NextRequest) {
   try {
     const options = { includePendingRegularisations: true, payrollAbsenceCoverage: true };
     const priorIds = priorJoiners.filter(({ id }) => joiningDates.get(id)! <= previousWindowEnd).map(({ id }) => id);
-    const [{ absentees }, previousAbsences, previousLwp] = await Promise.all([
+    const [{ absentees }, previousLwp] = await Promise.all([
       getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd, options),
-      priorIds.length ? getAttendanceExceptionsRange(supabase, previousWindowStart, previousWindowEnd, options) : null,
       priorIds.length ? getLwpDaysForEmployees(supabase, priorIds, previousWindowStart, previousWindowEnd, joiningDates) : null,
     ]);
     if (previousLwp?.error) throw new Error(previousLwp.error);
@@ -237,12 +236,8 @@ async function handleReport(req: NextRequest) {
       const current = unmarkedAbsentCountMap.get(a.employeeId) ?? 0;
       unmarkedAbsentCountMap.set(a.employeeId, current + (a.dayCount ?? 1));
     }
-    const priorAbsenceCounts = new Map<string, number>();
-    for (const absence of previousAbsences?.absentees ?? []) {
-      priorAbsenceCounts.set(absence.employeeId, (priorAbsenceCounts.get(absence.employeeId) ?? 0) + (absence.dayCount ?? 1));
-    }
     for (const { id, grossDays } of priorJoiners) {
-      priorCarry.set(id, netPayDays(grossDays, (previousLwp?.countMap.get(id) ?? 0) + (priorAbsenceCounts.get(id) ?? 0)));
+      priorCarry.set(id, netPayDays(grossDays, previousLwp?.countMap.get(id) ?? 0));
     }
   } catch (err) {
     console.warn('Could not fetch attendance exceptions for cycle:', err);
@@ -251,7 +246,7 @@ async function handleReport(req: NextRequest) {
 
   // 4c. Fetch current FY leave balances so HR knows if unmarked absentees have Paid Leave (SL/CL/PL) available
   const fyStartYear = getFYStartYear(new Date(year, month - 1, 15));
-  const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear);
+  const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear, undefined, { includeLwp: false });
   const balanceMap = new Map<string, { SL: number; CL: number; PL: number }>();
   for (const b of balanceRows ?? []) {
     balanceMap.set(b.employeeId, { SL: b.SL, CL: b.CL, PL: b.PL });
@@ -272,7 +267,7 @@ async function handleReport(req: NextRequest) {
     let unmarkedAbsentDays = unmarkedAbsentCountMap.get(emp.id) ?? 0;
     const balances = balanceMap.get(emp.id) ?? { SL: 0, CL: 0, PL: 0 };
     const paidBalanceAvailable = Number((balances.SL + balances.CL + balances.PL).toFixed(2));
-    let totalDeductedDays = lwpDays + unmarkedAbsentDays;
+    let totalDeductedDays = lwpDays;
     const joining = getJoiningMonthPay(emp.date_of_joining, monthEndISO, STANDARD_MONTH_BASE);
     let payableDays = 0;
 
@@ -313,7 +308,7 @@ async function handleReport(req: NextRequest) {
         const unmarkedNote = `${unmarkedAbsentDays} unmarked absence day(s) detected. Has ${paidBalanceAvailable} paid balance available (${balances.SL} SL, ${balances.CL} CL, ${balances.PL} PL) — can be marked as Paid Leave in Absentees panel.`;
         note = note ? `${note} • ${unmarkedNote}` : unmarkedNote;
       } else {
-        const unmarkedNote = `${unmarkedAbsentDays} unmarked absence day(s) detected. Insufficient paid balance (${paidBalanceAvailable} available) — deducted as LWP.`;
+        const unmarkedNote = `${unmarkedAbsentDays} unmarked absence day(s) detected. Insufficient paid balance (${paidBalanceAvailable} available) — review and mark LWP explicitly if applicable.`;
         note = note ? `${note} • ${unmarkedNote}` : unmarkedNote;
       }
     }

@@ -139,7 +139,7 @@ async function MyLeaveHistory({ supabase, employee }: { supabase: LeaveClient; e
 }
 
 async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
-  const [{ rows: balances }, { config }] = await Promise.all([
+  const [{ rows: balances, error: balanceError }, { config }] = await Promise.all([
     getEmployeeBalanceBreakdown(supabase, employee.id),
     getLeavePolicyConfig(supabase),
   ]);
@@ -153,6 +153,7 @@ async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; 
   return (
     <>
       {paidLeaveLock && <p className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">{paidLeaveLock}</p>}
+      {balanceError && <p role="alert" className="mb-3 text-sm text-amber-700 dark:text-amber-300">Could not verify all leave totals for this leave year.</p>}
       <LeaveBalanceCards balances={paidLeaveLock ? balances.filter((balance) => balance.code === 'LWP') : balances} />
     </>
   );

@@ -85,7 +85,7 @@ export async function GET(req: NextRequest) {
 
     // 2. Fetch employee balances for current FY
     const fyStartYear = getFYStartYear(new Date(year, month - 1, 15));
-    const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear, employeeId ?? undefined);
+    const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear, employeeId ?? undefined, { includeLwp: false });
     const balanceMap = new Map<string, { sl: number; cl: number; pl: number; totalPaid: number }>();
     for (const b of balanceRows ?? []) {
       const sl = Number((b.SL ?? 0).toFixed(2));
@@ -284,7 +284,7 @@ export async function POST(req: NextRequest) {
 
     // 2. Fetch balances
     const fyStartYear = getFYStartYear(new Date(year, month - 1, 15));
-    const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear);
+    const { rows: balanceRows } = await getEmployeeBalancesByFY(supabase, fyStartYear, undefined, { includeLwp: false });
     const balanceMap = new Map<string, { sl: number; cl: number; pl: number; totalPaid: number }>();
     for (const b of balanceRows ?? []) {
       const sl = Number((b.SL ?? 0).toFixed(2));
@@ -347,7 +347,7 @@ export async function POST(req: NextRequest) {
         `• Privilege Leave (PL): ${balances.pl} days\n` +
         `Total Paid Leave Available: ${balances.totalPaid} days.\n\n` +
         `IMPORTANT: Please submit your leave application or attendance regularisation in the portal before the 24th payroll cutoff.\n` +
-        `Any unapproved or unregularized dates will be processed as Leave Without Pay (LWP) and deducted from your 30 paid days.`;
+        `Your reviewer will decide how to record any unresolved dates. Approved Leave Without Pay (LWP) reduces your paid days.`;
 
       notificationsToInsert.push({
         recipient_employee_id: empId,

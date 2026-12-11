@@ -25,6 +25,7 @@ begin
   insert into employees(employee_code,full_name,role,department,office) values ('CR1','Tester','employee','QA','MUM') returning id into worker;
   insert into employees(employee_code,full_name,role,department,office) values ('CR2','Manager','manager','QA','MUM') returning id into manager;
   insert into employees(employee_code,full_name,role,department,office) values ('CR3','HR','hr_super_admin','QA','MUM') returning id into hr;
+  insert into department_managers(department,manager_id) values ('QA',manager);
   select id into pl from leave_types where code='PL';
   if pl is null then insert into leave_types(code,display_name,annual_quota) values ('PL','Planned Leave',5) returning id into pl; end if;
   select id into cl from leave_types where code='CL';
@@ -90,7 +91,7 @@ begin
 
   insert into leave_requests(employee_id,leave_type_id,start_date,end_date,total_days,reason)
     values(worker,lwp,d+8,d+8,1,'Unpaid correction') returning id,updated_at into unpaid,stamp;
-  perform fn_review_leave_request(unpaid,manager,'manager',stamp,'approved',null,null,null,null);
+  perform fn_review_leave_request(unpaid,manager,'manager',stamp,'approved',null,null,null,'Attendance verified as unpaid');
   select updated_at into stamp from leave_requests where id=unpaid;
   insert into leave_correction_requests(leave_request_id,kind,status,new_end_date,new_total_days,new_half_day_session,employee_reason,original_updated_at)
     values(unpaid,'early_return','hr_review',d+8,0.5,'AM','Worked half the day',stamp) returning id into correction;

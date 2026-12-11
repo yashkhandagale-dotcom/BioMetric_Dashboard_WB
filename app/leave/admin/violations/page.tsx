@@ -130,7 +130,7 @@ const CATEGORY_CONFIGS: Record<ViolationType, CategoryConfig> = {
     title: 'Automated LWP Conversion',
     shortLabel: 'Policy Notices (LWP)',
     actionRequired: false,
-    statusBadge: 'Auto-Handled by Policy',
+    statusBadge: 'Recorded LWP',
     icon: FileSpreadsheet,
     color: {
       bg: 'bg-blue-500/10',
@@ -141,9 +141,9 @@ const CATEGORY_CONFIGS: Record<ViolationType, CategoryConfig> = {
       badgeBorder: 'border-blue-500/30',
     },
     explanation:
-      'Leave was automatically recorded as Leave Without Pay (LWP) by the system because the employee had no available balance, was in notice period, or is on probation.',
+      'This leave was recorded as Leave Without Pay (LWP). Review the recorded reason and dates.',
     recommendedAction:
-      'No HR fix needed. The system already protected leave balances by recording LWP. Retained for payroll audit & salary calculation.',
+      'This record is available for payroll review and audit.',
   },
   early_probation_pl: {
     title: 'Probation Planned Leave (Legacy)',

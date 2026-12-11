@@ -188,7 +188,7 @@ export default function RegularisationApprovalCard({
       {confirmingReject && (
         <ConfirmDialog
           title="Reject this regularisation request?"
-          message={request.dates ? `Reject all ${request.dates.length} days in ${request.employeeName}'s request?` : `Reject ${request.employeeName}'s regularisation request for ${formatDate(request.date)}? If this originated from an attendance exception, it will automatically convert to Leave Without Pay.`}
+          message={request.dates ? `Reject all ${request.dates.length} days in ${request.employeeName}'s request?` : `Reject ${request.employeeName}'s regularisation request for ${formatDate(request.date)}? Any outstanding attendance issue stays open for review.`}
           confirmLabel="Yes, reject"
           cancelLabel="Cancel"
           onConfirm={() => {

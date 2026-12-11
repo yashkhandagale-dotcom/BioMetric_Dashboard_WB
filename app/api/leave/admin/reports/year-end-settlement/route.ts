@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     const supabase = await createLeaveClient();
     const db = createLeaveServiceClient();
     const [{ rows, error: balanceError }, { data: posted, error: postedError }] = await Promise.all([
-      getEmployeeBalancesByFY(supabase, fyStartYear),
+      getEmployeeBalancesByFY(supabase, fyStartYear, undefined, { includeLwp: false }),
       selectAllRows<PostedAnnualSettlement>((from, to) =>
         db.from('leave_year_settlements').select('employee_id, carry_forward_days, encashment_days, lapsed_days, employee:employees!inner(full_name, employee_code, department, office)')
           .eq('old_fy_start_year', fyStartYear).order('employee_id').range(from, to).returns<PostedAnnualSettlement[]>()),

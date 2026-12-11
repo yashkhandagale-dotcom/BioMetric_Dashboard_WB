@@ -18,6 +18,7 @@ export default function RecordLeaveDrawer({
   presetLeaveTypeCode,
   lockHalfDay,
   payrollDecision,
+  lwpOnly,
   title,
   onClose,
   onSuccess,
@@ -39,6 +40,7 @@ export default function RecordLeaveDrawer({
   // leave from this drawer. See RecordLeaveForm's lockHalfDay prop.
   lockHalfDay?: boolean;
   payrollDecision?: 'paid' | 'lwp';
+  lwpOnly?: boolean;
   title?: string;
   onClose: () => void;
   onSuccess: (result: SubmitResult) => void;
@@ -97,6 +99,7 @@ export default function RecordLeaveDrawer({
             presetLeaveTypeCode={presetLeaveTypeCode}
             lockHalfDay={lockHalfDay}
             payrollDecision={payrollDecision}
+            lwpOnly={lwpOnly}
             onSuccess={handleFormSuccess}
           />
         </div>

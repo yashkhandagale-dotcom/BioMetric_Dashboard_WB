@@ -155,15 +155,7 @@ export async function GET(req: NextRequest) {
     // via Adjust Balance if HR decides to correct it (deep link below);
     // otherwise it's a record HR reviews and may knowingly accept.
     //
-    // LEGACY-ONLY as of the leave-policy-violation-rules prompt (2b):
-    // probation-period leave of ANY type is now auto-converted to LWP at
-    // recording time (see getAutoLwpConversionReason in
-    // lib/leavePolicy.ts, wired into app/api/leave/employees/requests/
-    // route.ts) instead of being surfaced here as an after-the-fact
-    // advisory flag. New rows will show up under lwp_conversion instead —
-    // this block is kept only so historical rows recorded before that
-    // change still render correctly. Do not expect new early_probation_pl
-    // entries going forward.
+    // Some historical approvals predate the paid-leave eligibility check.
     // ---------------------------------------------------------------
     let plQuery = supabase
       .from('leave_requests')

@@ -223,11 +223,7 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
     : event.type === 'corrected' ? event.correctionReversed === false ? 'corrected' : 'reversed'
       : 'cancelled';
   const isLwp = event.convertedToLwp || event.leaveTypeCode === 'LWP';
-  const lwpNote = event.convertedToLwp
-    ? ' (recorded as Leave Without Pay due to insufficient balance)'
-    : event.leaveTypeCode === 'LWP'
-      ? ' (Leave Without Pay)'
-      : '';
+  const lwpNote = isLwp ? ' (Leave Without Pay)' : '';
   // corrected-only: HR's reason is required at the write boundary (see
   // hrCorrectExistingRequest), so it's always present here, but this
   // stays defensive rather than assuming.

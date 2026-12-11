@@ -1,7 +1,8 @@
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '../adminAccount';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { selectAllRows } from '../attendanceExceptions';
-import { getFYStartYear } from './fyHelpers';
+import { getIndiaLeaveFY } from './fyHelpers';
+import { getLwpDaysForEmployees } from './lwpDayCount';
 
 // Single source of truth for "pivot leave_balances into one row per
 // employee with SL/CL/PL/LWP columns".
@@ -36,28 +37,8 @@ type BalanceRow = {
   } | null;
 };
 
-type LwpRequestRow = {
-  total_days: number | null;
-  leave_types:
-    | { code: string }[]
-    | { code: string }
-    | null;
-};
-
 function getLeaveTypeCode(
   leaveTypes: BalanceRow['leave_types']
-): string | null {
-  if (!leaveTypes) return null;
-
-  if (Array.isArray(leaveTypes)) {
-    return leaveTypes[0]?.code ?? null;
-  }
-
-  return leaveTypes.code;
-}
-
-function getLwpLeaveTypeCode(
-  leaveTypes: LwpRequestRow['leave_types']
 ): string | null {
   if (!leaveTypes) return null;
 
@@ -75,10 +56,23 @@ function getLwpLeaveTypeCode(
 // LWP is calculated from approved leave_requests.
 // ---------------------------------------------------------------------
 
+async function getLeaveYearLwp(supabase: SupabaseClient, employeeIds: string[], fy: number) {
+  const totals = new Map<string, number>();
+  for (let offset = 0; offset < employeeIds.length; offset += 100) {
+    const { countMap, error } = await getLwpDaysForEmployees(
+      supabase, employeeIds.slice(offset, offset + 100), fy + '-03-25', (fy + 1) + '-03-24',
+    );
+    if (error) return { totals, error };
+    for (const [id, days] of countMap) totals.set(id, days);
+  }
+  return { totals, error: null };
+}
+
 export async function getEmployeeBalancesByFY(
   supabase: SupabaseClient,
-  fyStartYear: number = getFYStartYear(),
-  employeeId?: string
+  fyStartYear: number = getIndiaLeaveFY(),
+  employeeId?: string,
+  { includeLwp = true }: { includeLwp?: boolean } = {},
 ): Promise<{
   rows: EmployeeBalances[];
   error: { message: string } | null;
@@ -166,59 +160,10 @@ export async function getEmployeeBalancesByFY(
   // Calculate approved LWP directly from leave_requests.
   // ---------------------------------------------------------------
 
-  const { data: lwpRequests, error: lwpError } = await selectAllRows<LwpRequestRow & { employee_id: string }>((from, to) => {
-    let lwpQuery = supabase
-      .from('leave_requests')
-      .select(
-        `
-        employee_id,
-        total_days,
-        leave_types!inner (
-          code
-        )
-      `
-      )
-      .eq('status', 'approved')
-      .eq('leave_types.code', 'LWP');
-
-    if (employeeId) {
-      lwpQuery = lwpQuery.eq('employee_id', employeeId);
-    }
-    return lwpQuery.order('id').range(from, to).returns<(LwpRequestRow & { employee_id: string })[]>();
-  });
-
-  if (lwpError) {
-    return {
-      rows: [],
-      error: { message: lwpError.message },
-    };
-  }
-
-  // Sum LWP per employee.
-  const lwpByEmployee = new Map<string, number>();
-
-  for (const request of lwpRequests ?? []) {
-    const employeeKey = request.employee_id;
-
-    const days = Number(request.total_days ?? 0);
-
-    if (!lwpByEmployee.has(employeeKey)) {
-      lwpByEmployee.set(employeeKey, 0);
-    }
-
-    lwpByEmployee.set(
-      employeeKey,
-      lwpByEmployee.get(employeeKey)! + days
-    );
-  }
-
-  // Apply calculated LWP to existing employee rows.
-  for (const [employeeKey, lwpDays] of lwpByEmployee) {
-    const entry = byEmployee.get(employeeKey);
-
-    if (entry) {
-      entry.LWP = lwpDays;
-    }
+  if (includeLwp) {
+    const { totals, error: lwpError } = await getLeaveYearLwp(supabase, [...byEmployee.keys()], fyStartYear);
+    if (lwpError) return { rows: [], error: { message: lwpError } };
+    for (const [id, days] of totals) byEmployee.get(id)!.LWP = days;
   }
 
   return {
@@ -289,7 +234,7 @@ function getBreakdownLeaveType(
 export async function getEmployeeBalanceBreakdown(
   supabase: SupabaseClient,
   employeeId: string,
-  fyStartYear: number = getFYStartYear()
+  fyStartYear: number = getIndiaLeaveFY()
 ): Promise<{
   rows: LeaveBalanceBreakdown[];
   error: { message: string } | null;
@@ -359,33 +304,9 @@ export async function getEmployeeBalanceBreakdown(
   // Read approved LWP directly from leave_requests.
   // ---------------------------------------------------------------
 
-  const { data: lwpRequests, error: lwpError } = await selectAllRows<LwpRequestRow>((from, to) => supabase
-      .from('leave_requests')
-      .select(
-        `
-        total_days,
-        leave_types!inner (
-          code
-        )
-      `
-      )
-      .eq('employee_id', employeeId)
-      .eq('status', 'approved')
-      .eq('leave_types.code', 'LWP')
-      .order('id').range(from, to).returns<LwpRequestRow[]>());
-
-  if (lwpError) {
-    return {
-      rows: [],
-      error: { message: lwpError.message },
-    };
-  }
-
-  const lwpUsed = (lwpRequests ?? []).reduce(
-    (total, request) =>
-      total + Number(request.total_days ?? 0),
-    0
-  );
+  const { totals, error: lwpError } = await getLeaveYearLwp(supabase, [employeeId], fyStartYear);
+  if (lwpError) return { rows, error: { message: lwpError } };
+  const lwpUsed = totals.get(employeeId) ?? 0;
 
   // Only show an LWP row when the employee has actually used LWP.
   if (lwpUsed > 0) {

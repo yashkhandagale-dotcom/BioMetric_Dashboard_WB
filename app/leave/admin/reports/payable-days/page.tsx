@@ -483,7 +483,7 @@ export default function PayableDaysReportPage() {
       'Gross Days in Month': emp.totalDaysInMonth,
       'Approved LWP Days': emp.lwpDays,
       'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
-      'Total Deductions': emp.totalDeductedDays ?? ((emp.lwpDays ?? 0) + (emp.unmarkedAbsentDays ?? 0)),
+      'Total Deductions': emp.totalDeductedDays ?? emp.lwpDays,
       'Current Month Payable Days': emp.currentPayableDays ?? emp.payableDays,
       'Prior Month Carry-forward': emp.carriedDays ?? 0,
       'Deferred to Next Salary': emp.deferredDays ?? 0,
@@ -547,7 +547,7 @@ export default function PayableDaysReportPage() {
     <div className="space-y-6">
       {exportWarning && <ConfirmDialog
         title="This export includes unresolved absences"
-        message={`The ${exportWarning.report.monthLabel} export includes ${exportWarning.unresolvedDays} unresolved absence ${exportWarning.unresolvedDays === 1 ? 'day' : 'days'} across ${exportWarning.affectedIds.length} ${exportWarning.affectedIds.length === 1 ? 'employee' : 'employees'}. The sheet includes these days in Total Deductions and lists them separately from approved LWP.`}
+        message={`The ${exportWarning.report.monthLabel} export includes ${exportWarning.unresolvedDays} unresolved absence ${exportWarning.unresolvedDays === 1 ? 'day' : 'days'} across ${exportWarning.affectedIds.length} ${exportWarning.affectedIds.length === 1 ? 'employee' : 'employees'}. The sheet lists those dates as unresolved. Only recorded LWP is deducted.`}
         cancelLabel="Review absences"
         confirmLabel="Export anyway"
         onCancel={() => {
@@ -1418,7 +1418,7 @@ export default function PayableDaysReportPage() {
               <span className="text-[var(--text-muted)]">
                 {regularisationMessage
                   ? <span role="status" className="font-medium text-emerald-700 dark:text-emerald-300">{regularisationMessage}</span>
-                  : 'Unresolved absences are deducted in Payable Days. Record leave for time off or regularise the day for approved work.'}
+                  : 'Review unresolved absences before payroll. Record paid leave, mark LWP, or regularise the day.'}
               </span>
               <button
                 type="button"

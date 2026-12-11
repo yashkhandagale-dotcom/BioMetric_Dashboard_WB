@@ -4,7 +4,7 @@ import {
   addMonths,
   getProbationLwpReason,
   getNoticePeriodLwpReason,
-  getAutoLwpConversionReason,
+  getPaidLeaveRestrictionReason,
   getPaidLeaveLockReason,
 } from '../lib/leavePolicy.ts';
 
@@ -53,7 +53,7 @@ test('getNoticePeriodLwpReason identifies notice period window', () => {
   assert.equal(activeStatus, null);
 });
 
-test('getAutoLwpConversionReason enforces probation precedence', () => {
+test('getPaidLeaveRestrictionReason enforces probation precedence', () => {
   // Employee in probation AND hypothetically in notice period
   const employee = {
     date_of_joining: '2026-09-01',
@@ -63,7 +63,7 @@ test('getAutoLwpConversionReason enforces probation precedence', () => {
   };
 
   // Leave on 2026-10-15: probation triggers first
-  const reason = getAutoLwpConversionReason(employee, '2026-10-15', 4);
+  const reason = getPaidLeaveRestrictionReason(employee, '2026-10-15', 4);
   assert.notEqual(reason, null);
   assert.match(reason, /probation/i);
 });

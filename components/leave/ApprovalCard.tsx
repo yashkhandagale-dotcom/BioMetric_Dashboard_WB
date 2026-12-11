@@ -280,7 +280,7 @@ export default function ApprovalCard({
         }}>
           <label className="block space-y-1.5 text-xs text-[var(--text-primary)]">
             <span>Reason for approving the full request as Leave Without Pay</span>
-            <textarea required value={lwpReason} onChange={(event) => setLwpReason(event.target.value)}
+            <textarea required maxLength={1000} value={lwpReason} onChange={(event) => setLwpReason(event.target.value)}
               className="block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5" rows={2} />
           </label>
           <div className="flex gap-2">
@@ -450,7 +450,7 @@ export default function ApprovalCard({
             </label>
           )}
           <div className="flex flex-wrap items-center gap-1.5 pt-3.5 border-t border-[var(--border-subtle)]">
-            {(canApprove || canApproveAsHrSuperAdmin) && (
+            {(canApprove || canApproveAsHrSuperAdmin) && request.leaveTypeCode !== 'LWP' && (
                 <button
                   type="button"
                   onClick={() => setConfirmingApprove(true)}
@@ -466,7 +466,7 @@ export default function ApprovalCard({
                 Split paid leave and LWP
               </button>
             )}
-            {canApproveAsHrSuperAdmin && !isAdvance && request.leaveTypeCode !== 'LWP' && (
+            {(canApprove || canApproveAsHrSuperAdmin) && (
               <button type="button" disabled={loading} onClick={() => { setConvertingToLwp(true); setError(null); }}
                 className="rounded-xl border border-amber-500/40 px-3 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
                 Approve as LWP

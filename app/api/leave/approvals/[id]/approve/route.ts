@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { applyLeavePolicyAndMutateBalance, getAdvancePlBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 import { getEffectiveApproverId, getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
-import { getPaidLeaveLockReason } from '@/lib/leavePolicy';
+import { getPaidLeaveRestrictionReason } from '@/lib/leavePolicy';
 import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
 import { buildMixedLeaveParts, getMixedLeaveDates, type MixedLeaveSession } from '@/lib/leaveSupabase/mixedLeave';
 import { notifyLeaveEvent } from '@/lib/leaveSupabase/notifyLeaveEvent';
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { data: request } = await sessionClient
     .from('leave_requests')
-    .select('id, employee_id, start_date, end_date, total_days, updated_at, leave_types(code), employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id, role, date_of_joining, probation_months)')
+    .select('id, employee_id, start_date, end_date, total_days, updated_at, leave_types(code), employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id, role, date_of_joining, probation_months, employment_status, date_of_exit, notice_period_days)')
     .eq('id', id)
     .maybeSingle();
   if (!request) {
@@ -83,8 +83,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   if (convertToLwpReason !== undefined) {
-    if (!isHr) return NextResponse.json({ error: 'Only HR can use this LWP approval action.' }, { status: 403 });
-    if (typeof convertToLwpReason !== 'string' || !convertToLwpReason.trim()) {
+    if (typeof convertToLwpReason !== 'string' || !convertToLwpReason.trim() || convertToLwpReason.trim().length > 1000) {
       return NextResponse.json({ error: 'Enter a reason for approving this request as Leave Without Pay.' }, { status: 400 });
     }
     if (alternateLeaveTypeCode || overrideLeaveTypeCode || overrideStartDate || overrideEndDate ||
@@ -95,9 +94,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const requestedType = Array.isArray(request.leave_types) ? request.leave_types[0] : request.leave_types;
   const approvalType = overrideLeaveTypeCode ?? requestedType?.code;
+  const marksLwp = convertToLwpReason !== undefined || approvalType === 'LWP' || mixedLeave !== undefined;
+  if (marksLwp) {
+    const { data, error } = await createLeaveServiceClient().rpc('fn_lwp_reviewer_role', {
+      p_actor: actingEmployee.id, p_employee: request.employee_id,
+    });
+    if (error) return NextResponse.json({ error: reportPublicError(error, 'verify LWP reviewer') }, { status: 500 });
+    if (!data) return NextResponse.json({ error: 'Only an assigned reviewer can mark Leave Without Pay.' }, { status: 403 });
+    if (approvalType === 'LWP' && !convertToLwpReason &&
+        !(overrideLeaveTypeCode === 'LWP' && typeof managerNote === 'string' && managerNote.trim() && managerNote.trim().length <= 1000)) {
+      return NextResponse.json({ error: 'Choose Approve as LWP and enter a reason.' }, { status: 400 });
+    }
+  }
   if (!convertToLwpReason && approvalType !== 'LWP' && requestEmployee) {
     const { config } = await getLeavePolicyConfig(sessionClient);
-    const lock = getPaidLeaveLockReason(requestEmployee, overrideStartDate ?? request.start_date,
+    const lock = getPaidLeaveRestrictionReason(requestEmployee, overrideStartDate ?? request.start_date,
       requestEmployee.probation_months ?? config.probationUnlockMonths);
     if (lock) return NextResponse.json({ error: `${lock}. Use Leave Without Pay for this date.` }, { status: 400 });
   }

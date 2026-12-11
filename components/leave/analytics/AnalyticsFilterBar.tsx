@@ -173,7 +173,7 @@ export default function AnalyticsFilterBar({
             >
               <option value="approved">Approved only</option>
               <option value="pending">Pending only</option>
-              <option value="auto_lwp">Auto LWP</option>
+              <option value="auto_lwp">Historical Auto LWP</option>
               <option value="all">All Statuses</option>
             </select>
           </div>

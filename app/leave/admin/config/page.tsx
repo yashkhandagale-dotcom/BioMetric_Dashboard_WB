@@ -208,7 +208,7 @@ export default function LeaveConfigPage() {
               onChange={(e) => setConfig((c) => (c ? { ...c, probationUnlockMonths: Number(e.target.value) } : c))}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 focus:border-[var(--accent)] transition-colors"
             />
-            <p className="text-[var(--text-muted)] text-xs mt-1">Employees within this many months of joining are auto-converted to LWP for planned leave.</p>
+            <p className="text-[var(--text-muted)] text-xs mt-1">Employees within this many months of joining are ineligible for paid planned leave.</p>
           </div>
           <div>
             <label className="block text-xs text-[var(--text-muted)] mb-1">Default notice period (days)</label>

@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarCheck } from 'lucide-react';
 import LeaveHistoryTable, { LeaveHistoryRow } from './LeaveHistoryTable';
+import RecordLeaveDrawer from './RecordLeaveDrawer';
 import TeamRegulariseModal from './TeamRegulariseModal';
 import { formatOrdinalDate } from '@/lib/dateFormat';
 
@@ -28,6 +29,7 @@ export type RegularisationRow = {
 };
 
 export type RosterRow = {
+  canMarkLwp?: boolean;
   id: string;
   full_name: string;
   employee_code: string;
@@ -226,6 +228,8 @@ export default function TeamTabs({
 
   const [regPage, setRegPage] = useState(1);
 
+  const [markLwpFor, setMarkLwpFor] = useState<RosterRow | null>(null);
+  const canMarkTeamLwp = reports.some(row => row.canMarkLwp);
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterPage, setRosterPage] = useState(1);
 
@@ -460,6 +464,7 @@ export default function TeamTabs({
                         <th className="pb-2.5 pr-4 font-medium text-right">CL</th>
                         <th className="pb-2.5 pr-4 font-medium text-right">PL</th>
                         <th className="pb-2.5 font-medium text-right">LWP</th>
+                        {canMarkTeamLwp && <th scope="col" className="pb-2.5 pl-4 font-medium">Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -495,6 +500,12 @@ export default function TeamTabs({
                                 <span className="text-[var(--text-muted)]">—</span>
                               )}
                             </td>
+                            {canMarkTeamLwp && <td className="py-3 pl-4 border-t border-[var(--border)]">
+                              {r.canMarkLwp && <button type="button" onClick={() => setMarkLwpFor(r)}
+                                className="rounded-lg border border-amber-500/40 px-2 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                Mark LWP
+                              </button>}
+                            </td>}
                           </tr>
                         );
                       })}
@@ -545,6 +556,9 @@ export default function TeamTabs({
           </div>
         )}
       </section>
+      {markLwpFor && <RecordLeaveDrawer employeeId={markLwpFor.id} employeeName={markLwpFor.full_name}
+        title="Mark LWP" lwpOnly onClose={() => setMarkLwpFor(null)}
+        onSuccess={() => { setMarkLwpFor(null); router.refresh(); }} />}
     </div>
   );
 }

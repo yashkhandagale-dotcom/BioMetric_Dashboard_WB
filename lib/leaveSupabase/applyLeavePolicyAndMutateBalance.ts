@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '../adminAccount';
 import { createLeaveServiceClient } from './server';
 import { TrackerLeaveTypeCode } from './leaveTypeMap';
-import { checkCombiningLeaves, getAutoLwpConversionReason, EmployeeForConversionCheck } from '../leavePolicy';
+import { checkCombiningLeaves, getPaidLeaveRestrictionReason, EmployeeForConversionCheck } from '../leavePolicy';
 import { getLeavePolicyConfig } from './leaveConfig';
 import { notifyLeaveEvent } from './notifyLeaveEvent';
 import { getEmployeeBalancesByFY } from './getEmployeeBalances';
@@ -169,7 +169,7 @@ function dbSourceFor(source: ApplyLeaveSource): 'employee_apply' | 'hr_manual' {
 // ---------------------------------------------------------------------
 // previewLeavePolicy — dry run of the exact checks createAndMaybeApprove
 // runs (SL certificate note, PL notice-tier shortfall, combining-leaves
-// adjacency, probation/notice-period auto-LWP, and — new here — a
+// adjacency, probation and notice-period paid leave restrictions, and — new here — a
 // balance-sufficiency check that createAndMaybeApprove itself doesn't
 // need, since self_apply doesn't debit until manager_approval anyway).
 // Writes nothing. Built so the apply form can show the same warnings the
@@ -214,7 +214,7 @@ export async function getAdvancePlBalance(
   }
   if (excludeId) pendingRequests.neq('id', excludeId);
   const [current, pending] = await Promise.all([
-    getEmployeeBalancesByFY(service, currentFY, employeeId),
+    getEmployeeBalancesByFY(service, currentFY, employeeId, { includeLwp: false }),
     pendingRequests,
   ]);
   if (current.error || pending.error) {
@@ -336,7 +336,7 @@ export async function previewLeavePolicy(
   let wouldBeLwp = false;
   if (leaveType.code !== 'LWP') {
     const { config } = await getLeavePolicyConfig(service);
-    const autoLwpReason = getAutoLwpConversionReason(
+    const autoLwpReason = getPaidLeaveRestrictionReason(
       employee as EmployeeForConversionCheck,
       startDate,
       // Per-employee override — see 0017_pending_signups_and_probation.sql's
@@ -345,7 +345,7 @@ export async function previewLeavePolicy(
       employee.probation_months ?? config.probationUnlockMonths
     );
     if (autoLwpReason) {
-      notes.push(`${autoLwpReason} — this will be recorded as Leave Without Pay, not ${leaveType.code}.`);
+      notes.push(autoLwpReason + ' A reviewer must explicitly approve any unpaid leave.');
       wouldBeLwp = true;
     }
   }
@@ -368,7 +368,7 @@ export async function previewLeavePolicy(
       return { totalDays, notes, wouldBeLwp, currentBalance: advance.balance, projectedCarryForward: true };
     }
     const fyStartYear = fyStartYearForDate(startDate);
-    const { rows: balanceRows, error: balanceError } = await getEmployeeBalancesByFY(service, fyStartYear, employeeId);
+    const { rows: balanceRows, error: balanceError } = await getEmployeeBalancesByFY(service, fyStartYear, employeeId, { includeLwp: false });
     if (balanceError) {
       return { totalDays, notes, wouldBeLwp, currentBalance: null, error: 'Could not load the employee’s leave balance.' };
     }
@@ -484,7 +484,7 @@ async function createAndMaybeApprove(
     });
     if (typeof shortfall === 'number' && shortfall > 0) {
       policyNotes.push(
-        `Notice given falls short of the PL policy tier by an equivalent of ${shortfall} day(s) — not auto-converted to LWP ${entryLabel}.`
+        `Notice given falls short of the PL policy tier by an equivalent of ${shortfall} day(s) ${entryLabel}.`
       );
     }
   }
@@ -499,40 +499,19 @@ async function createAndMaybeApprove(
     if (overlap) policyNotes.unshift(overlap);
   }
 
-  // 2b/2c — probation-period and notice-period leave auto-convert to LWP
-  // at recording time, regardless of source; submission is never
-  // blocked. Probation is checked first (see getAutoLwpConversionReason).
-  let leaveTypeForInsert: LeaveTypeRow = leaveType;
-  let autoLwpReason: string | null = null;
-  let autoLwpTypeRow: LeaveTypeRow | null = null;
-
+  const leaveTypeForInsert = leaveType;
   if (leaveType.code !== 'LWP') {
     const { config } = await getLeavePolicyConfig(service);
-    autoLwpReason = getAutoLwpConversionReason(
-      employee as EmployeeForConversionCheck,
-      startDate,
-      // Same per-employee override as the other call site above.
-      employee.probation_months ?? config.probationUnlockMonths
-    );
-  }
-  if (autoLwpReason) {
-    if (source === 'hr_manual') {
+    const restriction = getPaidLeaveRestrictionReason(employee as EmployeeForConversionCheck, startDate,
+      employee.probation_months ?? config.probationUnlockMonths);
+    if (restriction && source === 'hr_manual') {
       return {
         requestId: null,
-        violation: { type: 'debit_failed', reason: `${autoLwpReason} Select Leave Without Pay to record this entry.` },
+        violation: { type: 'debit_failed', reason: restriction + ' Select Leave Without Pay to record this entry.' },
         convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
       };
     }
-    const { data: lwpType, error: lwpFetchError } = await service
-      .from('leave_types')
-      .select('id, code, requires_certificate_after_days')
-      .eq('code', 'LWP')
-      .single();
-    if (!lwpFetchError && lwpType) {
-      autoLwpTypeRow = lwpType as LeaveTypeRow;
-      leaveTypeForInsert = lwpType as LeaveTypeRow;
-      policyNotes.push(`${autoLwpReason} — recorded as LWP instead of ${leaveType.code}.`);
-    }
+    if (restriction) policyNotes.push(restriction + ' A reviewer must explicitly approve any unpaid leave.');
   }
 
   const initialStatus: 'approved' | 'pending' = source === 'hr_manual' ? 'approved' : 'pending';
@@ -549,22 +528,6 @@ async function createAndMaybeApprove(
     if (advance?.balance != null) policyNotes.push(advancePlNote(advance.balance, totalDays));
   }
 
-  if (source === 'hr_manual' && leaveTypeForInsert.code === 'LWP') {
-    const { error } = await service.from('leave_balances').upsert({
-      employee_id: employeeId,
-      leave_type_id: leaveTypeForInsert.id,
-      fy_start_year: fyStartYearForDate(startDate),
-      opening_balance: 0,
-    }, { onConflict: 'employee_id,leave_type_id,fy_start_year', ignoreDuplicates: true });
-    if (error) {
-      return {
-        requestId: null,
-        violation: { type: 'debit_failed', reason: 'Could not prepare the Leave Without Pay balance.' },
-        convertedToLwp: false, policyNotes, totalDays, leaveRequest: null,
-      };
-    }
-  }
-
   const values = {
       employee_id: employeeId,
       leave_type_id: leaveTypeForInsert.id,
@@ -577,8 +540,8 @@ async function createAndMaybeApprove(
       action_plan: actionPlan ?? null,
       status: initialStatus,
       source: dbSourceFor(source),
-      is_lwp_override: !!(autoLwpReason && autoLwpTypeRow),
-      lwp_override_reason: autoLwpReason && autoLwpTypeRow ? autoLwpReason : null,
+      is_lwp_override: source === 'hr_manual' && leaveType.code === 'LWP',
+      lwp_override_reason: source === 'hr_manual' && leaveType.code === 'LWP' ? reason.trim() : null,
   };
   const editing = source === 'self_apply' && params.existingRequestId;
   const write = editing
@@ -637,7 +600,7 @@ async function createAndMaybeApprove(
     policyNotes.push(`Biometric attendance adjusted this leave from ${totalDays} to ${created.total_days} day(s).`);
   }
   const finalLeaveType = leaveTypeForInsert;
-  const convertedToLwp = autoLwpTypeRow !== null;
+  const convertedToLwp = false;
 
   await notifyLeaveEvent(service, {
     type: 'approved',
@@ -851,178 +814,6 @@ async function rejectExistingRequest(
     totalDays: existing.total_days,
     leaveRequest: { ...existing, status: 'rejected' },
   };
-}
-
-// ---------------------------------------------------------------------
-// Part C escalation — system-generated LWP writes (§C.5). Kept in THIS
-// file (rather than a separate module) specifically to respect the
-// "only function allowed to write to leave_balances,
-// balance_transactions, or leave_requests" invariant in the header
-// comment above — these deliberately bypass the normal policy engine
-// (checkCombiningLeaves, getAutoLwpConversionReason, etc.) because a
-// forced escalation to LWP is the one path that must always succeed
-// regardless of policy/balance caps; LWP is the uncapped escape valve
-// by design (see leave_types.is_directly_applicable in schema.sql).
-//
-// createSystemAutoLwpRequest — brand-new single-day row, status
-//   'auto_lwp' from birth. Used for: HR's ACK on an unmarked attendance
-//   exception, HR's ACK on a pending regularisation, and a manager
-//   rejecting a regularisation request that originated from Part C.
-// convertPendingRequestToAutoLwp — retypes an EXISTING pending row (an
-//   employee's own "actual half day" self_apply request) in place.
-//   Used when HR acknowledges an escalated pending half-day request.
-// ---------------------------------------------------------------------
-
-export interface CreateSystemAutoLwpInput {
-  employeeId: string;
-  date: string;
-  isHalfDay: boolean;
-  reason: string;
-}
-
-async function getLwpLeaveTypeId(service: SupabaseClient): Promise<{ id: string | null; error: string | null }> {
-  const { data, error } = await service.from('leave_types').select('id').eq('code', 'LWP').single();
-  if (error || !data) return { id: null, error: error?.message ?? 'LWP leave type not found' };
-  return { id: data.id, error: null };
-}
-
-export async function createSystemAutoLwpRequest(
-  service: SupabaseClient,
-  input: CreateSystemAutoLwpInput
-): Promise<{ requestId: string | null; error: string | null }> {
-  const { id: lwpTypeId, error: typeError } = await getLwpLeaveTypeId(service);
-  if (!lwpTypeId) return { requestId: null, error: typeError };
-
-  const { data, error: insertError } = await service.rpc('fn_record_terminal_leave', {
-    p_values: {
-      employee_id: input.employeeId,
-      leave_type_id: lwpTypeId,
-      start_date: input.date,
-      end_date: input.date,
-      is_half_day: !!input.isHalfDay,
-      half_day_session: null,
-      total_days: input.isHalfDay ? 0.5 : 1,
-      reason: input.reason,
-      status: 'auto_lwp',
-      source: 'hr_manual', // DB constraint only knows employee_apply/hr_manual (see header comment) — a system-generated entry is closest in spirit to an HR-side write
-      is_lwp_override: true,
-      lwp_override_reason: input.reason,
-    },
-    p_actor: null,
-    p_approver_role: 'hr',
-    p_check_attendance: false,
-  });
-  const created = data?.request;
-  if (insertError || !created) {
-    return { requestId: null, error: insertError?.message ?? 'Could not create the auto-LWP request.' };
-  }
-
-  await notifyLeaveEvent(service, {
-    type: 'approved',
-    requestId: created.id,
-    employeeId: input.employeeId,
-    source: 'hr_manual',
-    convertedToLwp: true,
-    leaveTypeCode: 'LWP',
-    isHalfDay: !!input.isHalfDay,
-    startDate: input.date,
-    endDate: input.date,
-  });
-
-  return { requestId: created.id, error: null };
-}
-
-export async function convertPendingRequestToAutoLwp(
-  service: SupabaseClient,
-  requestId: string,
-  reason: string
-): Promise<{ requestId: string | null; error: string | null }> {
-  const { data: existing, error: fetchError } = await service
-    .from('leave_requests')
-    .select('id, employee_id, status, start_date, end_date, is_half_day')
-    .eq('id', requestId)
-    .single();
-  if (fetchError || !existing) return { requestId: null, error: fetchError?.message ?? 'Leave request not found.' };
-  if (existing.status !== 'pending') {
-    return { requestId, error: `Cannot convert a request in status '${existing.status}' — only 'pending' requests can be escalated.` };
-  }
-
-  const { id: lwpTypeId, error: typeError } = await getLwpLeaveTypeId(service);
-  if (!lwpTypeId) return { requestId, error: typeError };
-
-  const { error: updateError } = await service
-    .from('leave_requests')
-    .update({
-      leave_type_id: lwpTypeId,
-      status: 'auto_lwp',
-      is_lwp_override: true,
-      lwp_override_reason: reason,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', requestId);
-  if (updateError) return { requestId, error: updateError.message };
-
-  const { error: debitError } = await service.rpc('fn_debit_leave_on_approval', { p_leave_request_id: requestId });
-  if (debitError) {
-    await service.from('leave_requests').update({ status: 'pending' }).eq('id', requestId);
-    return { requestId, error: `Could not debit LWP balance: ${debitError.message}` };
-  }
-
-  await notifyLeaveEvent(service, {
-    type: 'approved',
-    requestId,
-    employeeId: existing.employee_id,
-    source: 'hr_manual',
-    convertedToLwp: true,
-    leaveTypeCode: 'LWP',
-    isHalfDay: existing.is_half_day,
-    startDate: existing.start_date,
-    endDate: existing.end_date,
-  });
-
-  return { requestId, error: null };
-}
-
-// Automatic LWP for a rejected regularisation, linked through the
-// leave_regularisations table — called from the regularisation reject
-// route (app/api/leave/regularisations/[id]/reject), which is outside
-// this file's normal source-dispatch since regularisations aren't
-// leave_requests rows at all.
-export async function applyAutoLwpForRejectedRegularisation(
-  service: SupabaseClient,
-  rejectedRegularisationId: string,
-  actingEmployeeId: string | null
-): Promise<void> {
-  const { data: exception } = await service
-    .from('attendance_exceptions')
-    .select('id, employee_id, exception_date')
-    .eq('regularisation_id', rejectedRegularisationId)
-    .maybeSingle();
-  if (!exception) return;
-
-  const { requestId } = await createSystemAutoLwpRequest(service, {
-    employeeId: exception.employee_id,
-    date: exception.exception_date,
-    isHalfDay: false,
-    reason: 'Auto-converted to Leave Without Pay — manager rejected the regularisation request.',
-  });
-
-  await service
-    .from('attendance_exceptions')
-    .update({
-      resolution: 'lwp',
-      leave_request_id: requestId,
-      resolved_by: actingEmployeeId,
-      resolved_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', exception.id);
-
-  await service
-    .from('escalation_reminders')
-    .update({ acked_by: actingEmployeeId, acked_at: new Date().toISOString() })
-    .eq('target_type', 'regularisation_pending')
-    .eq('target_id', rejectedRegularisationId);
 }
 
 // ---------------------------------------------------------------------
