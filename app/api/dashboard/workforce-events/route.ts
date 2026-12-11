@@ -2,24 +2,13 @@ import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createDashboardClient } from '@/lib/supabase/server';
 import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
-import { WorkforceEvent, WorkforceEventType } from '@/lib/types';
+import type { WorkforceEvent } from '@/lib/types';
+import { getDashboardWorkforceEvents } from '@/lib/leaveSupabase/dashboardWorkforceEvents';
 
 // D7-3 (stretch): same shape/pattern as app/api/dashboard/leave-records/
 // route.ts — sits outside /api/leave/* on purpose so it's gated by the
 // main dashboard's own session (middleware.ts), then reaches into the
 // Leave Tracker project with ITS service-role key for the actual read.
-
-interface WorkforceEventRow {
-  event_type: WorkforceEventType;
-  event_date: string;
-  note: string | null;
-  employees: { employee_code: string; office: string } | { employee_code: string; office: string }[] | null;
-}
-
-function firstOf<T>(v: T | T[] | null): T | null {
-  if (!v) return null;
-  return Array.isArray(v) ? v[0] ?? null : v;
-}
 
 function monthBounds(year: string, month: string): { start: string; end: string } {
   const y = parseInt(year, 10);
@@ -78,12 +67,7 @@ export async function GET(req: NextRequest) {
   const rangeStart = bounds.reduce((min, b) => (b.start < min ? b.start : min), bounds[0].start);
   const rangeEnd = bounds.reduce((max, b) => (b.end > max ? b.end : max), bounds[0].end);
 
-  const { data, error } = await leaveService
-    .from('workforce_events')
-    .select('event_type, event_date, note, employees!inner(employee_code, office)')
-    .gte('event_date', rangeStart)
-    .lte('event_date', rangeEnd)
-    .returns<WorkforceEventRow[]>();
+  const { events, error } = await getDashboardWorkforceEvents(leaveService, rangeStart, rangeEnd);
 
   if (error) {
     return NextResponse.json(
@@ -92,25 +76,5 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const allEvents: WorkforceEvent[] = [];
-  const seen = new Set<string>();
-
-  for (const row of data ?? []) {
-    const employee = firstOf(row.employees);
-    if (!employee) continue;
-
-    const dedupeKey = `${employee.employee_code}_${row.event_date}_${row.event_type}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    allEvents.push({
-      employeeCode: employee.employee_code,
-      officeCode: employee.office,
-      date: row.event_date,
-      eventType: row.event_type,
-      note: row.note ?? undefined,
-    });
-  }
-
-  return NextResponse.json({ events: allEvents });
+  return NextResponse.json({ events });
 }

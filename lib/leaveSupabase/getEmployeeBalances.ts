@@ -1,5 +1,6 @@
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '../adminAccount';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { selectAllRows } from '../attendanceExceptions';
 import { getFYStartYear } from './fyHelpers';
 
 // Single source of truth for "pivot leave_balances into one row per
@@ -82,31 +83,31 @@ export async function getEmployeeBalancesByFY(
   rows: EmployeeBalances[];
   error: { message: string } | null;
 }> {
-  let query = supabase
-    .from('leave_balances')
-    .select(
+  const { data: balances, error } = await selectAllRows<BalanceRow>((from, to) => {
+    let query = supabase
+      .from('leave_balances')
+      .select(
+        `
+        employee_id,
+        closing_balance,
+        leave_types ( code ),
+        employees (
+          full_name,
+          employee_code,
+          department,
+          office,
+          is_deleted,
+          employment_status
+        )
       `
-      employee_id,
-      closing_balance,
-      leave_types ( code ),
-      employees (
-        full_name,
-        employee_code,
-        department,
-        office,
-        is_deleted,
-        employment_status
       )
-    `
-    )
-    .eq('fy_start_year', fyStartYear);
+      .eq('fy_start_year', fyStartYear);
 
-  if (employeeId) {
-    query = query.eq('employee_id', employeeId);
-  }
-
-  const { data: balances, error } =
-    await query.returns<BalanceRow[]>();
+    if (employeeId) {
+      query = query.eq('employee_id', employeeId);
+    }
+    return query.order('id').range(from, to).returns<BalanceRow[]>();
+  });
 
   if (error) {
     return {
@@ -165,28 +166,26 @@ export async function getEmployeeBalancesByFY(
   // Calculate approved LWP directly from leave_requests.
   // ---------------------------------------------------------------
 
-  let lwpQuery = supabase
-    .from('leave_requests')
-    .select(
+  const { data: lwpRequests, error: lwpError } = await selectAllRows<LwpRequestRow & { employee_id: string }>((from, to) => {
+    let lwpQuery = supabase
+      .from('leave_requests')
+      .select(
+        `
+        employee_id,
+        total_days,
+        leave_types!inner (
+          code
+        )
       `
-      employee_id,
-      total_days,
-      leave_types!inner (
-        code
       )
-    `
-    )
-    .eq('status', 'approved')
-    .eq('leave_types.code', 'LWP');
+      .eq('status', 'approved')
+      .eq('leave_types.code', 'LWP');
 
-  if (employeeId) {
-    lwpQuery = lwpQuery.eq('employee_id', employeeId);
-  }
-
-  const { data: lwpRequests, error: lwpError } =
-    await lwpQuery.returns<
-      (LwpRequestRow & { employee_id: string })[]
-    >();
+    if (employeeId) {
+      lwpQuery = lwpQuery.eq('employee_id', employeeId);
+    }
+    return lwpQuery.order('id').range(from, to).returns<(LwpRequestRow & { employee_id: string })[]>();
+  });
 
   if (lwpError) {
     return {
@@ -299,7 +298,7 @@ export async function getEmployeeBalanceBreakdown(
   // Normal balance-based leaves: SL / CL / PL
   // ---------------------------------------------------------------
 
-  const { data, error } = await supabase
+  const { data, error } = await selectAllRows<BreakdownRow>((from, to) => supabase
     .from('leave_balances')
     .select(
       `
@@ -316,7 +315,7 @@ export async function getEmployeeBalanceBreakdown(
     )
     .eq('employee_id', employeeId)
     .eq('fy_start_year', fyStartYear)
-    .returns<BreakdownRow[]>();
+    .order('id').range(from, to).returns<BreakdownRow[]>());
 
   if (error) {
     return {
@@ -360,8 +359,7 @@ export async function getEmployeeBalanceBreakdown(
   // Read approved LWP directly from leave_requests.
   // ---------------------------------------------------------------
 
-  const { data: lwpRequests, error: lwpError } =
-    await supabase
+  const { data: lwpRequests, error: lwpError } = await selectAllRows<LwpRequestRow>((from, to) => supabase
       .from('leave_requests')
       .select(
         `
@@ -374,7 +372,7 @@ export async function getEmployeeBalanceBreakdown(
       .eq('employee_id', employeeId)
       .eq('status', 'approved')
       .eq('leave_types.code', 'LWP')
-      .returns<LwpRequestRow[]>();
+      .order('id').range(from, to).returns<LwpRequestRow[]>());
 
   if (lwpError) {
     return {
