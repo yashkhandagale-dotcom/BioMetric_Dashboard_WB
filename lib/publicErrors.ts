@@ -1,5 +1,5 @@
 export const GENERIC_REQUEST_ERROR = 'We couldn’t complete this request. Please try again.';
-const DUPLICATE_LEAVE = 'A leave request already exists for these dates. Check My Leave before submitting again.';
+const DUPLICATE_LEAVE = 'A leave request already exists for these dates and session. Check Leave History before continuing.';
 
 type ErrorFields = { message?: unknown; code?: unknown };
 

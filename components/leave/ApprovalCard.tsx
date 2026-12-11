@@ -33,10 +33,6 @@ export type PendingApprovalRequest = {
 
 import { formatOrdinalDateRange } from '@/lib/dateFormat';
 
-function formatDateRange(start: string, end: string) {
-  return formatOrdinalDateRange(start, end);
-}
-
 const FIELD_LABEL_CLASS =
   'text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]';
 const formatDays = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
@@ -56,6 +52,8 @@ export default function ApprovalCard({
 
   const [rejecting, setRejecting] = useState(false);
   const [editing, setEditing] = useState(false);
+  const requestDates = formatOrdinalDateRange(request.startDate, request.endDate, request.isHalfDay, request.totalDays);
+  const session = request.isHalfDay && request.halfDaySession ? ` · ${request.halfDaySession}` : '';
   const [convertingToLwp, setConvertingToLwp] = useState(false);
   const [splittingLwp, setSplittingLwp] = useState(false);
   const [lwpReason, setLwpReason] = useState('');
@@ -519,7 +517,7 @@ export default function ApprovalCard({
             `${label} · ${remaining === null ? 'Balance unavailable' : `${formatDays.format(remaining)} days available`}`
           )}
           message={isAdvance ? 'The dates will be approved now. The paid balance is confirmed after rollover.' :
-            alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${formatDateRange(request.startDate, request.endDate)}?`}
+            alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${requestDates}${session}?`}
           confirmLabel="Yes, approve"
           cancelLabel="Cancel"
           onConfirm={() => handleApprove()}

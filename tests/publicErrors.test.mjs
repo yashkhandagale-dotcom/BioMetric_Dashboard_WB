@@ -7,7 +7,7 @@ import { getAllLeaveRecords } from '../lib/leaveTrackerRead.ts';
 test('duplicate leave conflicts use the same message for raw SQL text or error objects', () => {
   const message = 'duplicate key value violates unique constraint "leave_requests_no_dup_period"';
   const duplicate = { code: '23505', message, details: 'Employee details are private' };
-  const expected = 'A leave request already exists for these dates. Check My Leave before submitting again.';
+  const expected = 'A leave request already exists for these dates and session. Check Leave History before continuing.';
   assert.equal(isDuplicateLeaveError(duplicate), true);
   assert.equal(knownErrorMessage(duplicate), expected);
   assert.equal(knownErrorMessage(message), expected);
