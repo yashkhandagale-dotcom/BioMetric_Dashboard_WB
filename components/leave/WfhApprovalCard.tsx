@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import ConfirmDialog from '../ConfirmDialog';
 
 export type PendingWfhRequest = {
@@ -33,11 +32,12 @@ const FIELD_LABEL_CLASS =
 export default function WfhApprovalCard({
   request,
   canApprove,
+  onDecision,
 }: {
   request: PendingWfhRequest;
   canApprove: boolean;
+  onDecision: (decision: 'approved' | 'rejected') => void;
 }) {
-  const router = useRouter();
 
   const [rejecting, setRejecting] = useState(false);
   const [confirmingApprove, setConfirmingApprove] = useState(false);
@@ -46,7 +46,7 @@ export default function WfhApprovalCard({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function post(path: string, body?: object) {
+  async function post(decision: 'approved' | 'rejected', path: string, body?: object) {
     setLoading(true);
     setError(null);
 
@@ -65,7 +65,7 @@ export default function WfhApprovalCard({
         return;
       }
 
-      router.refresh();
+      onDecision(decision);
     } catch {
       setError('Could not reach the server — check your connection and retry.');
     } finally {
@@ -170,7 +170,7 @@ export default function WfhApprovalCard({
           cancelLabel="Cancel"
           onConfirm={() => {
             setConfirmingApprove(false);
-            post(`/api/leave/wfh/${request.id}/approve`);
+            post('approved', `/api/leave/wfh/${request.id}/approve`);
           }}
           onCancel={() => setConfirmingApprove(false)}
         />
@@ -185,7 +185,7 @@ export default function WfhApprovalCard({
           cancelLabel="Cancel"
           onConfirm={() => {
             setConfirmingReject(false);
-            post(`/api/leave/wfh/${request.id}/reject`, { comment });
+            post('rejected', `/api/leave/wfh/${request.id}/reject`, { comment });
           }}
           onCancel={() => setConfirmingReject(false)}
         />

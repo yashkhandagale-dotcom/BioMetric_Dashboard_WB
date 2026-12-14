@@ -41,14 +41,7 @@ import { addMonths } from '@/lib/leavePolicy';
 //     labels — a leftover, confusing duplicate, removed.
 //   - "Seed Balances" is no longer triggered from the UI at all — leave
 //     balance seeding now runs as a DB script directly, not a page action.
-export default async function LeaveAdminHome() {
-  const [employee, supabase] = await Promise.all([
-    getCurrentEmployee(),
-    createLeaveClient(),
-  ]);
-
-  const fyStartYear = getFYStartYear();
-
+async function loadEmployeeDirectory(supabase: Awaited<ReturnType<typeof createLeaveClient>>, fyStartYear: number) {
   const [
     { data: employees, error: employeesError },
     { rows: balances, error: balancesError },
@@ -133,6 +126,30 @@ export default async function LeaveAdminHome() {
     };
   });
 
+  const teams = (deptManagers ?? []).flatMap(team => {
+    const manager = employeesById.get(team.manager_id);
+    return manager ? [{ department: team.department, manager: manager.full_name }] : [];
+  }).sort((a, b) => a.department.localeCompare(b.department));
+  return { merged, teams, config, error: employeesError ?? balancesError ?? deptManagersError };
+}
+
+async function reloadEmployeeDirectory() {
+  'use server';
+  const viewer = await getCurrentEmployee();
+  if (viewer?.role !== 'hr_super_admin') throw new Error('Only HR can view the employee directory.');
+  const result = await loadEmployeeDirectory(await createLeaveClient(), getFYStartYear());
+  if (result.error) {
+    reportPublicError(result.error, 'reload employee directory');
+    throw new Error('Could not update the employee directory.');
+  }
+  return result.merged;
+}
+
+export default async function LeaveAdminHome() {
+  const [employee, supabase] = await Promise.all([getCurrentEmployee(), createLeaveClient()]);
+  const fyStartYear = getFYStartYear();
+  const { merged, teams, config, error } = await loadEmployeeDirectory(supabase, fyStartYear);
+
   return (
     <div className="space-y-6">
       {/* Section-to-section navigation (Approvals, Analytics, Leave
@@ -157,17 +174,14 @@ export default async function LeaveAdminHome() {
         <AttendanceJoinersPanel
           defaultProbation={config.probationUnlockMonths}
           employees={merged.filter((row) => row.awaitingAcknowledgement)}
-          teams={(deptManagers ?? []).flatMap((team) => {
-            const manager = employeesById.get(team.manager_id);
-            return manager ? [{ department: team.department, manager: manager.full_name }] : [];
-          }).sort((a, b) => a.department.localeCompare(b.department))}
+          teams={teams}
         />
       )}
       <NewJoinersPanel />
 
-      {(employeesError || balancesError || deptManagersError) && (
+      {error && (
         <div className="bg-red-900/30 border border-red-500/30 text-red-700 dark:text-red-300 text-xs rounded-lg px-3 py-2">
-          {reportPublicError(employeesError ?? balancesError ?? deptManagersError, 'load leave administration', 'Could not load the employee leave overview. Please refresh and try again.')}
+          {reportPublicError(error, 'load leave administration', 'Could not load the employee leave overview. Please refresh and try again.')}
         </div>
       )}
 
@@ -176,7 +190,7 @@ export default async function LeaveAdminHome() {
           that page's header comment. This page stays focused on
           balances + read-only employee info. */}
 
-      <EmployeeGrid employees={merged} fyStartYear={fyStartYear} />
+      <EmployeeGrid employees={merged} fyStartYear={fyStartYear} reloadEmployees={reloadEmployeeDirectory} />
     </div>
   );
 }

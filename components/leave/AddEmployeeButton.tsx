@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import AddEmployeeForm from '@/app/leave/admin/employees/AddEmployeeForm';
 
 // Wires the EXISTING AddEmployeeForm (and its existing backing route,
@@ -21,7 +20,6 @@ import AddEmployeeForm from '@/app/leave/admin/employees/AddEmployeeForm';
 // already in EmployeeCard.tsx.
 export default function AddEmployeeButton() {
   const [open, setOpen] = useState(false);
-  const router = useRouter();
 
   return (
     <>
@@ -47,7 +45,6 @@ export default function AddEmployeeButton() {
             <AddEmployeeForm
               onCreated={() => {
                 setOpen(false);
-                router.refresh();
               }}
             />
           </div>

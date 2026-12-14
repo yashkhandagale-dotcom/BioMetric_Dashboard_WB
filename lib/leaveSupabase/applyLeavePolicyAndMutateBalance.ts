@@ -91,6 +91,7 @@ export interface ApplyLeavePolicyAndMutateBalanceParams {
   rejectionComment?: string;
   // manager_approval — optional note or discretion rationale when approving
   approvalComment?: string;
+  deferApprovalNotification?: (send: () => Promise<void>) => void;
   alternateLeaveTypeCode?: 'SL' | 'CL' | 'PL';
   convertToLwpReason?: string;
   expectedUpdatedAt?: string;
@@ -642,6 +643,7 @@ async function approveExistingRequest(
   convertToLwpReason?: string,
   expectedUpdatedAt?: string,
   reviewOverride?: Record<string, unknown>,
+  deferApprovalNotification?: (send: () => Promise<void>) => void,
 ): Promise<ApplyLeavePolicyAndMutateBalanceResult> {
   if (!existingRequestId) {
     return {
@@ -704,7 +706,7 @@ async function approveExistingRequest(
   const persisted = persistedRequest ?? existing;
   const persistedType = Array.isArray(persisted.leave_types) ? persisted.leave_types[0] : persisted.leave_types;
 
-  await notifyLeaveEvent(service, {
+  const sendApprovalNotification = () => notifyLeaveEvent(service, {
     type: 'approved',
     requestId: existingRequestId,
     employeeId: existing.employee_id,
@@ -717,6 +719,9 @@ async function approveExistingRequest(
     decidedById: actingEmployeeId,
     lwpReason: persisted.lwp_override_reason ?? (persistedType?.code === 'LWP' ? persisted.reason : null),
   });
+
+  if (deferApprovalNotification) deferApprovalNotification(sendApprovalNotification);
+  else await sendApprovalNotification();
 
   return {
     requestId: existingRequestId,
@@ -1138,7 +1143,7 @@ export async function applyLeavePolicyAndMutateBalance(
     return hrCorrectExistingRequest(service, params.existingRequestId, params.actingEmployeeId, params.correctionReason);
   }
   if (params.source === 'manager_approval') {
-    return approveExistingRequest(service, params.existingRequestId, params.actingEmployeeId, approverRole, params.approvalComment, params.alternateLeaveTypeCode, params.convertToLwpReason, params.expectedUpdatedAt, params.reviewOverride);
+    return approveExistingRequest(service, params.existingRequestId, params.actingEmployeeId, approverRole, params.approvalComment, params.alternateLeaveTypeCode, params.convertToLwpReason, params.expectedUpdatedAt, params.reviewOverride, params.deferApprovalNotification);
   }
   if (params.source === 'manager_reject') {
     return rejectExistingRequest(service, params.existingRequestId, params.actingEmployeeId, params.rejectionComment, approverRole, params.expectedUpdatedAt);

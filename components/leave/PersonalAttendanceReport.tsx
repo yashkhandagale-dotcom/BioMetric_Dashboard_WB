@@ -6,6 +6,7 @@ import { currentMonthKey, monthLabel, shiftMonthKey } from '@/lib/leaveCalendar'
 import type { EmployeeAttendanceKPIs } from '@/lib/leaveSupabase/getEmployeeAttendanceKPIs';
 
 export default function PersonalAttendanceReport() {
+  const [attendanceRevision, setAttendanceRevision] = useState(0);
   const [monthKey, setMonthKey] = useState(currentMonthKey());
   const [kpis, setKpis] = useState<EmployeeAttendanceKPIs | null>(null);
   const [recordCount, setRecordCount] = useState(0);
@@ -39,7 +40,15 @@ export default function PersonalAttendanceReport() {
     return () => {
       cancelled = true;
     };
-  }, [monthKey]);
+  }, [monthKey, attendanceRevision]);
+
+  useEffect(() => {
+    function update(event: Event) {
+      if ((event as CustomEvent<{ affectsBalance?: boolean }>).detail?.affectsBalance) setAttendanceRevision(value => value + 1);
+    }
+    window.addEventListener('leave:changed', update);
+    return () => window.removeEventListener('leave:changed', update);
+  }, []);
 
   return (
     <div

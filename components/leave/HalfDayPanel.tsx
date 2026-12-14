@@ -268,6 +268,12 @@ export default function HalfDayPanel({
     load();
   }, [load, refreshSignal]);
 
+  useEffect(() => {
+    function onAttendanceChanged() { setRefreshSignal(signal => signal + 1); }
+    window.addEventListener('attendance:changed', onAttendanceChanged);
+    return () => window.removeEventListener('attendance:changed', onAttendanceChanged);
+  }, []);
+
   const debouncedSearch = useDebounce(search, 200);
 
   const filtered = useMemo(() => {

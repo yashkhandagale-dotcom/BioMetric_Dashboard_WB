@@ -3,7 +3,6 @@
 import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Edit3, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
 import ConfirmDialog from '../ConfirmDialog';
 import MixedLeaveApproval, { type MixedLeaveSelection } from './MixedLeaveApproval';
@@ -42,13 +41,14 @@ export default function ApprovalCard({
   canApprove,
   canApproveAsHrSuperAdmin,
   canRemind,
+  onDecision,
 }: {
   request: PendingApprovalRequest;
   canApprove: boolean;
   canApproveAsHrSuperAdmin: boolean;
   canRemind: boolean;
+  onDecision: (decision: 'approved' | 'rejected') => void;
 }) {
-  const router = useRouter();
 
   const [rejecting, setRejecting] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -136,7 +136,7 @@ export default function ApprovalCard({
       }
 
       invalidatePayableDays();
-      router.refresh();
+      onDecision('approved');
     } catch {
       setError('Could not reach the server — check your connection and retry.');
     } finally {
@@ -178,7 +178,7 @@ export default function ApprovalCard({
       }
 
       invalidatePayableDays();
-      router.refresh();
+      onDecision('approved');
     } catch {
       setError('Could not reach the server — check your connection and retry.');
     } finally {
@@ -215,7 +215,7 @@ export default function ApprovalCard({
         return;
       }
 
-      router.refresh();
+      onDecision('rejected');
     } catch {
       setError('Could not reach the server — check your connection and retry.');
     } finally {

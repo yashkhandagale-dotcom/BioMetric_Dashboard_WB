@@ -54,9 +54,9 @@ export default async function LeaveCorrectionQueue({ employee, page }: { employe
           <h3 className="font-semibold">{row.leave.employee?.full_name} · {row.kind === 'early_return' ? 'Early return' : 'Extra leave'}</h3>
           <p>{row.leave.start_date} to {row.leave.end_date} · {row.leave.total_days} days → {row.new_total_days} days{row.new_total_days > 0 ? ` through ${row.new_end_date}` : ''}</p>
           <p className="mt-1">{row.employee_reason}</p>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
+          {!(isHr && row.status === 'hr_review') && !(!isHr && row.status === 'manager_review') && <p className="mt-1 text-xs text-[var(--text-muted)]">
             {row.status === 'manager_review' ? 'Awaiting manager approval' : row.status === 'hr_review' ? 'Awaiting HR attendance verification' : row.status === 'applied' ? 'Applied' : 'Declined'}
-          </p>
+          </p>}
           {row.manager_note && <p className="mt-1 text-xs">Manager note · {row.manager_note}</p>}
           {row.internal_note && <p className="mt-1 text-xs">HR note · {row.internal_note}</p>}
           {isHr && row.status === 'hr_review' && <>

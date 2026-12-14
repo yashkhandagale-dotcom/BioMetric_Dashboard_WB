@@ -213,7 +213,10 @@ export default function ViolationsPage() {
   }
 
   useEffect(() => {
-    load();
+    void load();
+    function onChanged() { void load(true); }
+    window.addEventListener('leave:directory-changed', onChanged);
+    return () => window.removeEventListener('leave:directory-changed', onChanged);
   }, []);
 
   async function resolveCertificate(v: Violation) {

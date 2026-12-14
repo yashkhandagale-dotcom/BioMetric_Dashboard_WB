@@ -1,6 +1,5 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 
 const ROLES = ['employee', 'lead', 'manager', 'hr', 'hr_super_admin'];
 
@@ -27,7 +26,6 @@ export default function AddEmployeeForm({
   onCreated?: () => void;
   pendingSignup?: PendingSignup;
 } = {}) {
-  const router = useRouter();
   const [form, setForm] = useState({
     employee_code: '',
     full_name: pendingSignup?.fullName ?? '',
@@ -146,7 +144,7 @@ export default function AddEmployeeForm({
       reporting_lead_id: '', reporting_manager_id: '', probation_months: '',
     });
     setManagedDepartments([]);
-    router.refresh();
+    window.dispatchEvent(new CustomEvent('leave:directory-changed'));
     // Only auto-close (when embedded in a modal — see
     // components/leave/AddEmployeeButton.tsx / NewJoinersPanel.tsx) on a
     // clean success. If there's a warning (e.g. no matching dashboard

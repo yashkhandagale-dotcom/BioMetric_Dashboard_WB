@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { CalendarCheck } from 'lucide-react';
 import BulkMarkAttendanceModal from './BulkMarkAttendanceModal';
 
@@ -12,7 +11,6 @@ interface BulkMarkAttendanceButtonProps {
 
 export default function BulkMarkAttendanceButton({ variant = 'outline', className = '' }: BulkMarkAttendanceButtonProps) {
   const [open, setOpen] = useState(false);
-  const router = useRouter();
 
   const baseStyle =
     variant === 'primary'
@@ -31,10 +29,7 @@ export default function BulkMarkAttendanceButton({ variant = 'outline', classNam
       </button>
       {open && (
         <BulkMarkAttendanceModal
-          onClose={() => {
-            setOpen(false);
-            router.refresh();
-          }}
+          onClose={() => setOpen(false)}
         />
       )}
     </>

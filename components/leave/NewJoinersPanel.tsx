@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { UserRoundPlus, X, AlertCircle } from 'lucide-react';
 import AddEmployeeForm, { type PendingSignup } from '@/app/leave/admin/employees/AddEmployeeForm';
 
@@ -42,7 +41,6 @@ type RejectState = {
 // every row in the queue would turn a "look here" signal into visual
 // noise the moment there's more than one pending sign-in.
 export default function NewJoinersPanel() {
-  const router = useRouter();
   const [signups, setSignups] = useState<SignupRow[] | null>(null);
   const [acking, setAcking] = useState<PendingSignup | null>(null);
   const [rejecting, setRejecting] = useState<RejectState | null>(null);
@@ -75,7 +73,6 @@ export default function NewJoinersPanel() {
       if (res.ok) {
         setRejecting(null);
         load();
-        router.refresh();
       } else {
         const error = await res.json();
         alert(`Error: ${error.error || 'Failed to reject signup'}`);
@@ -222,7 +219,6 @@ export default function NewJoinersPanel() {
               onCreated={() => {
                 setAcking(null);
                 load();
-                router.refresh();
               }}
             />
           </div>

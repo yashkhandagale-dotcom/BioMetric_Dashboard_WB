@@ -1,11 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 export default function ConfirmAdvancePlButton({ id }: { id: string }) {
-  const router = useRouter();
+  const [resultMessage, setResultMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -17,12 +16,14 @@ export default function ConfirmAdvancePlButton({ id }: { id: string }) {
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'Could not confirm paid leave.');
       invalidatePayableDays();
-      router.refresh();
+      setResultMessage('Paid leave confirmed.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not confirm paid leave.');
       setBusy(false);
     }
   }
+
+  if (resultMessage) return <p role="status" className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">{resultMessage}</p>;
 
   return (
     <div className="mt-3 space-y-1">

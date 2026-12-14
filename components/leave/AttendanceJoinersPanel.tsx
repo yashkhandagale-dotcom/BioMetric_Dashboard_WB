@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { UserPlus } from 'lucide-react';
 
 type Joiner = { id: string; name: string; code: string; office: string; department: string };
@@ -10,7 +9,8 @@ type Team = { department: string; manager: string };
 export default function AttendanceJoinersPanel({ employees, teams, defaultProbation }: {
   employees: Joiner[]; teams: Team[]; defaultProbation: number;
 }) {
-  const router = useRouter();
+  const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
+  const remaining = employees.filter(employee => !acknowledged.has(employee.id));
   const [selected, setSelected] = useState<Joiner | null>(null);
   const [joiningDate, setJoiningDate] = useState('');
   const [department, setDepartment] = useState('');
@@ -36,7 +36,8 @@ export default function AttendanceJoinersPanel({ employees, teams, defaultProbat
       if (!response.ok) throw new Error(result.error || 'Could not acknowledge the employee.');
       setMessage(selected.name + ' was acknowledged.');
       setSelected(null);
-      router.refresh();
+      setAcknowledged(ids => new Set(ids).add(selected.id));
+      window.dispatchEvent(new CustomEvent('leave:directory-changed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not acknowledge the employee.');
     } finally {
@@ -44,13 +45,13 @@ export default function AttendanceJoinersPanel({ employees, teams, defaultProbat
     }
   }
 
-  if (!employees.length && !message) return null;
+  if (!remaining.length && !message) return null;
   return (
     <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-4">
       <h2 className="flex items-center gap-2 font-semibold"><UserPlus size={18} className="text-[var(--accent)]" aria-hidden="true" /> Employees awaiting acknowledgement</h2>
       {message && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{message}</p>}
       <ul className="max-h-64 divide-y divide-[var(--border)] overflow-y-auto">
-        {employees.map((employee) => (
+        {remaining.map((employee) => (
           <li key={employee.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
             <span><strong>{employee.name}</strong> <span className="text-[var(--text-muted)]">{employee.code} · {employee.office}</span></span>
             <button type="button" disabled={saving} className="rounded-lg border border-[var(--border)] px-3 py-1.5 font-semibold text-[var(--accent)]" onClick={() => {

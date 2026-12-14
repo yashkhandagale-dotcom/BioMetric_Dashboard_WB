@@ -128,8 +128,9 @@ function TabIcon({ item, active, size }: { item: NavItem; active: boolean; size:
   return <Icon size={size} className={active ? 'text-white' : 'text-[var(--text-muted)]'} />;
 }
 
-function ApprovalsBadge({ count, active, collapsed }: { count: Promise<number>; active: boolean; collapsed?: boolean }) {
-  const pendingCount = use(count);
+function ApprovalsBadge({ count, updatedCount, active, collapsed }: { count: Promise<number>; updatedCount?: number; active: boolean; collapsed?: boolean }) {
+  const initialCount = use(count);
+  const pendingCount = updatedCount ?? initialCount;
   if (!pendingCount) return null;
   const label = pendingCount + " pending leave " + (pendingCount === 1 ? "request" : "requests");
   if (collapsed) {
@@ -142,7 +143,7 @@ function ApprovalsBadge({ count, active, collapsed }: { count: Promise<number>; 
   );
 }
 
-function NavLink({ item, pathname, collapsed, pendingApprovalsCountPromise }: { item: NavItem; pathname: string; collapsed: boolean; pendingApprovalsCountPromise?: Promise<number> }) {
+function NavLink({ item, pathname, collapsed, pendingApprovalsCountPromise, updatedCount }: { item: NavItem; pathname: string; collapsed: boolean; pendingApprovalsCountPromise?: Promise<number>; updatedCount?: number }) {
   const active = isActive(pathname, item);
   return (
     <Link
@@ -164,7 +165,7 @@ function NavLink({ item, pathname, collapsed, pendingApprovalsCountPromise }: { 
       </span>
       {item.href === '/leave/approvals' && pendingApprovalsCountPromise && (
         <Suspense fallback={null}>
-          <ApprovalsBadge count={pendingApprovalsCountPromise} active={active} collapsed={collapsed} />
+          <ApprovalsBadge count={pendingApprovalsCountPromise} updatedCount={updatedCount} active={active} collapsed={collapsed} />
         </Suspense>
       )}
     </Link>
@@ -191,6 +192,31 @@ export default function LeaveShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const [updatedCount, setUpdatedCount] = useState<{ source: Promise<number>; value: number }>();
+  const pendingCountOverride = updatedCount?.source === pendingApprovalsCountPromise ? updatedCount?.value : undefined;
+  useEffect(() => {
+    if (!pendingApprovalsCountPromise) return;
+    const source = pendingApprovalsCountPromise;
+    let controller: AbortController | undefined;
+    async function refreshCount() {
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      try {
+        const response = await fetch('/api/leave/approvals/count', { signal: request.signal });
+        if (!response.ok) return;
+        const { count } = await response.json();
+        if (!request.signal.aborted && Number.isInteger(count)) setUpdatedCount({ source, value: count });
+      } catch {
+        // Keep the last count when the request is interrupted.
+      }
+    }
+    window.addEventListener('leave:approval-count-changed', refreshCount);
+    return () => {
+      controller?.abort();
+      window.removeEventListener('leave:approval-count-changed', refreshCount);
+    };
+  }, [pendingApprovalsCountPromise]);
   const contentRef = useRef<HTMLElement>(null);
   const scrollKey = JSON.stringify([employeeName, role, pathname]);
 
@@ -267,7 +293,7 @@ export default function LeaveShell({
     setApplyLeavePrefill(undefined);
   }
   function handleApplyLeaveSuccess(_result: ApplySubmitResult) {
-    router.refresh();
+    window.dispatchEvent(new CustomEvent('leave:changed'));
   }
 
   function openApplyWfh() {
@@ -279,7 +305,6 @@ export default function LeaveShell({
     setApplyWfhPrefill(undefined);
   }
   function handleApplyWfhSuccess(_result: WfhSubmitResult) {
-    router.refresh();
     window.dispatchEvent(new CustomEvent('wfh:applied'));
   }
 
@@ -433,7 +458,7 @@ export default function LeaveShell({
                 )}
                 <div className="space-y-0.5">
                   {group.items.map((item) => (
-                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} pendingApprovalsCountPromise={pendingApprovalsCountPromise} />
+                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} pendingApprovalsCountPromise={pendingApprovalsCountPromise} updatedCount={pendingCountOverride} />
                   ))}
                 </div>
               </div>
@@ -472,7 +497,7 @@ export default function LeaveShell({
                 )}
                 <div className="space-y-0.5">
                   {group.items.map((item) => (
-                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} pendingApprovalsCountPromise={pendingApprovalsCountPromise} />
+                    <NavLink key={item.href + item.label} item={item} pathname={pathname} collapsed={collapsed} pendingApprovalsCountPromise={pendingApprovalsCountPromise} updatedCount={pendingCountOverride} />
                   ))}
                 </div>
               </div>
@@ -599,7 +624,7 @@ export default function LeaveShell({
                 {item.label}
                 {item.href === '/leave/approvals' && pendingApprovalsCountPromise && (
                   <Suspense fallback={null}>
-                    <ApprovalsBadge count={pendingApprovalsCountPromise} active={active} />
+                    <ApprovalsBadge count={pendingApprovalsCountPromise} updatedCount={pendingCountOverride} active={active} />
                   </Suspense>
                 )}
               </Link>

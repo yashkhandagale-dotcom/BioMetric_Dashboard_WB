@@ -1,12 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import BulkEventsModal from './BulkEventsModal';
 
 export default function BulkEventsButton() {
   const [open, setOpen] = useState(false);
-  const router = useRouter();
 
   return (
     <>
@@ -19,10 +17,7 @@ export default function BulkEventsButton() {
       </button>
       {open && (
         <BulkEventsModal
-          onClose={() => {
-            setOpen(false);
-            router.refresh();
-          }}
+          onClose={() => setOpen(false)}
         />
       )}
     </>

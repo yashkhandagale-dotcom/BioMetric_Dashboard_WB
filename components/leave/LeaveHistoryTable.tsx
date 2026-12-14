@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   ChevronLeft,
   ChevronRight,
@@ -41,7 +40,6 @@ export default function LeaveHistoryTable({
   allowHrCancel?: boolean;
   onChanged?: () => void;
 }) {
-  const router = useRouter();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
@@ -144,8 +142,7 @@ export default function LeaveHistoryTable({
   }, [searchQuery, pageSize, groupByMonth]);
 
   function refresh() {
-    if (onChanged) onChanged();
-    else router.refresh();
+    onChanged?.();
   }
 
   async function handleConfirmCancel(targetId: string) {

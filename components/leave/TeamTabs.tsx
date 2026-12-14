@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarCheck } from 'lucide-react';
 import LeaveHistoryTable, { LeaveHistoryRow } from './LeaveHistoryTable';
@@ -206,9 +206,10 @@ function TabButton({
 export default function TeamTabs({
   tab,
   onLeaveToday,
-  regularisations,
+  regularisations: initialRegularisations,
   reports,
-  balances,
+  balances: initialBalances,
+  loadBalance,
   history,
 }: {
   tab: TabId;
@@ -216,9 +217,39 @@ export default function TeamTabs({
   regularisations: RegularisationRow[];
   reports: RosterRow[];
   balances: BalanceRow[];
+  loadBalance: (employeeId: string) => Promise<BalanceRow>;
   history: LeaveHistoryRow[];
 }) {
   const router = useRouter();
+  const [regularisations, setRegularisations] = useState(initialRegularisations);
+  const [balances, setBalances] = useState(initialBalances);
+  const [updateError, setUpdateError] = useState('');
+
+  useEffect(() => setRegularisations(initialRegularisations), [initialRegularisations]);
+  useEffect(() => setBalances(initialBalances), [initialBalances]);
+
+  async function refreshRegularisations() {
+    if (tab !== 'regularisations') return;
+    setUpdateError('');
+    try {
+      const res = await fetch('/api/leave/regularisations', { cache: 'no-store' });
+      if (!res.ok) throw new Error();
+      const { regularisations: rows } = await res.json();
+      setRegularisations(rows);
+    } catch {
+      setUpdateError('Regularisation was saved. Could not update the list.');
+    }
+  }
+
+  async function refreshBalance(employeeId: string) {
+    setUpdateError('');
+    try {
+      const balance = await loadBalance(employeeId);
+      setBalances(rows => [...rows.filter(row => row.employeeId !== employeeId), balance]);
+    } catch {
+      setUpdateError('LWP was saved. Could not update the employee balance.');
+    }
+  }
   const [loadingSection, startSectionTransition] = useTransition();
   function setTab(next: TabId) {
     startSectionTransition(() => router.push(next === 'today' ? '/leave/team' : `/leave/team?section=${next}`, { scroll: false }));
@@ -369,8 +400,10 @@ export default function TeamTabs({
         reports={reports}
         isOpen={teamRegModalOpen}
         onClose={() => setTeamRegModalOpen(false)}
+        onSaved={() => void refreshRegularisations()}
       />
 
+      {updateError && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">{updateError}</p>}
       <section
         className={
           tab === 'history'
@@ -558,7 +591,7 @@ export default function TeamTabs({
       </section>
       {markLwpFor && <RecordLeaveDrawer employeeId={markLwpFor.id} employeeName={markLwpFor.full_name}
         title="Mark LWP" lwpOnly onClose={() => setMarkLwpFor(null)}
-        onSuccess={() => { setMarkLwpFor(null); router.refresh(); }} />}
+        onSuccess={() => { void refreshBalance(markLwpFor.id); setMarkLwpFor(null); }} />}
     </div>
   );
 }

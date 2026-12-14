@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Building2,
@@ -64,7 +63,6 @@ export default function AdjustBalanceButton({
   currentManagerId?: string | null;
   currentManagedDepartments?: string[];
 }) {
-  const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'details' | 'balance'>('details');
@@ -190,7 +188,7 @@ export default function AdjustBalanceButton({
       }
       setSaving(false);
       setSuccess('Balance adjustment saved!');
-      router.refresh();
+      window.dispatchEvent(new CustomEvent('leave:directory-changed'));
       setTimeout(close, 700);
     } catch {
       setError('Could not reach server.');
@@ -245,7 +243,7 @@ export default function AdjustBalanceButton({
         return;
       }
       setSuccess('Employee details updated!');
-      router.refresh();
+      window.dispatchEvent(new CustomEvent('leave:directory-changed'));
       setTimeout(close, 700);
     } catch {
       setSaving(false);

@@ -126,6 +126,7 @@ export default function BulkEventsModal({ onClose }: { onClose: () => void }) {
         return;
       }
       setResult(data);
+      if (data.created > 0) window.dispatchEvent(new CustomEvent('attendance:changed'));
     } catch {
       setError('Could not reach the server — check your connection and retry.');
     } finally {

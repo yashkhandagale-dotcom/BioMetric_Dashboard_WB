@@ -1,15 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 export default function LeaveCorrectionReview({ id, hr }: { id: string; hr: boolean }) {
-  const router = useRouter();
   const [verified, setVerified] = useState(false);
   const [note, setNote] = useState('');
   const [declining, setDeclining] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [resultMessage, setResultMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -25,15 +24,18 @@ export default function LeaveCorrectionReview({ id, hr }: { id: string; hr: bool
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'Could not review correction.');
       if (decision === 'apply') invalidatePayableDays();
-      router.refresh();
+      setResultMessage(decision === 'apply' ? 'Correction applied.' : decision === 'approve' ? 'Extra leave approved. Sent to HR for verification.' : 'Correction declined.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not review correction.');
       setBusy(false);
     }
   }
 
+  if (resultMessage) return <p role="status" className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">{resultMessage}</p>;
+
   return (
     <div className="mt-3 space-y-2 text-sm">
+      <p className="text-xs text-[var(--text-muted)]">{hr ? 'Awaiting HR attendance verification' : 'Awaiting manager approval'}</p>
       {hr && <label className="flex items-center gap-2">
         <input type="checkbox" checked={verified} onChange={(event) => setVerified(event.target.checked)} />
         I verified the attendance

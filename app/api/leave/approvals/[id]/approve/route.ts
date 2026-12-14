@@ -1,5 +1,5 @@
 import { reportPublicError } from '@/lib/serverErrors';
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { applyLeavePolicyAndMutateBalance, getAdvancePlBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 import { getEffectiveApproverId, getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
@@ -134,11 +134,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         p_id: id, p_approver: actingEmployee.id, p_role: approverRole, p_expected_update: request.updated_at,
       });
       if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/approvals/[id]/approve") }, { status: 409 });
-      await notifyLeaveEvent(db, {
+      after(() => notifyLeaveEvent(db, {
         type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
         decidedById: actingEmployee.id, leaveTypeCode: 'PL', startDate: request.start_date, endDate: request.end_date,
         reservedAdvancePl: true,
-      });
+      }));
       return NextResponse.json({ policy_notes: ['Dates approved. Paid Planned Leave will be confirmed at rollover.'], reserved_advance_pl: true });
     }
   }
@@ -170,11 +170,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       p_expected_update: request.updated_at, p_reason: reason, p_parts: parts,
     });
     if (error) return NextResponse.json({ error: reportPublicError(error, "app/api/leave/approvals/[id]/approve") }, { status: 409 });
-    await notifyLeaveEvent(db, {
+    after(() => notifyLeaveEvent(db, {
       type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
       decidedById: actingEmployee.id, leaveTypeCode: requestedType.code, startDate: request.start_date,
       endDate: request.end_date, lwpReason: reason, mixedLeave: parts,
-    });
+    }));
     return NextResponse.json({ policy_notes: [], converted_to_lwp: false });
   }
 
@@ -187,6 +187,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     source: 'manager_approval',
     existingRequestId: id,
     actingEmployeeId: actingEmployee.id,
+    deferApprovalNotification: after,
     approvalComment: typeof managerNote === 'string' ? managerNote.trim() : undefined,
     expectedUpdatedAt: request.updated_at,
     reviewOverride: Object.values(override).some((value) => value !== undefined) ? override : undefined,

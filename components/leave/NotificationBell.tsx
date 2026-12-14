@@ -242,7 +242,11 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
       }
       invalidatePayableDays();
       ackOne(notificationId);
-      router.refresh();
+      setItems(items => items.map(item => item.leave_request_id === requestId && item.can_quick_approve
+        ? { ...item, can_review: false, can_quick_approve: false }
+        : item));
+      window.dispatchEvent(new CustomEvent('leave:approval-count-changed'));
+      window.dispatchEvent(new CustomEvent('leave:approved', { detail: { requestId } }));
     } catch {
       setApprovalError({ notificationId, message: 'Could not reach the server. Check your connection and try again.' });
     } finally {

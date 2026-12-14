@@ -3,7 +3,6 @@
 import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { AlertCircle, CalendarCheck, Check, CheckSquare, Sparkles, Square, Users, X } from 'lucide-react';
 import type { RosterRow } from './TeamTabs';
 import { DATE_INPUT_MIN, sanitizeDateString } from '@/lib/dateFormat';
@@ -20,12 +19,13 @@ export default function TeamRegulariseModal({
   reports,
   isOpen,
   onClose,
+  onSaved,
 }: {
   reports: RosterRow[];
   isOpen: boolean;
   onClose: () => void;
+  onSaved: () => void;
 }) {
-  const router = useRouter();
   const todayYMD = new Date().toISOString().slice(0, 10);
 
   const [date, setDate] = useState(todayYMD);
@@ -86,7 +86,7 @@ export default function TeamRegulariseModal({
       setSuccessCount(selectedIds.length);
       setTimeout(() => {
         invalidatePayableDays();
-        router.refresh();
+        onSaved();
         onClose();
       }, 1400);
     } catch {

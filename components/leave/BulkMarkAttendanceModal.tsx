@@ -200,13 +200,14 @@ export default function BulkMarkAttendanceModal({ onClose }: { onClose: () => vo
 
       const text = await res.text();
       const data = text ? JSON.parse(text) : {};
-      if (!res.ok) {
-        setError(data.error || `Something went wrong (${res.status}).`);
-        return;
-      }
       if (data.written > 0) {
         invalidateMonthRecordsCache();
         invalidatePayableDays();
+        window.dispatchEvent(new CustomEvent('attendance:changed'));
+      }
+      if (!res.ok) {
+        setError(data.error || `Something went wrong (${res.status}).`);
+        return;
       }
       setResult(data);
     } catch {

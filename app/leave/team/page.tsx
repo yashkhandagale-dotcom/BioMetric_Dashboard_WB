@@ -1,5 +1,5 @@
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
-import { createLeaveClient } from '@/lib/leaveSupabase/server';
+import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getEmployeeBalancesByFY } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
@@ -46,6 +46,19 @@ type HistoryRow = {
 // Server Component. All the data is still fetched once, here, server-side;
 // TeamTabs just paginates/filters the already-fetched arrays client-side
 // rather than issuing new requests per page/search.
+async function refreshTeamBalance(employeeId: string) {
+  'use server';
+  const actor = await getCurrentEmployee();
+  if (!actor) throw new Error('Sign in to check team balances.');
+  const { data: canReview } = await createLeaveServiceClient().rpc('fn_lwp_reviewer_role', {
+    p_actor: actor.id, p_employee: employeeId,
+  });
+  if (!canReview) throw new Error('This employee is outside your assigned scope.');
+  const { rows, error } = await getEmployeeBalancesByFY(await createLeaveClient(), undefined, employeeId);
+  if (error || !rows[0]) throw new Error('Could not verify this employee’s balance.');
+  return rows[0];
+}
+
 export default async function LeaveTeamHome({ searchParams }: { searchParams: Promise<{ section?: string }> }) {
   const { section } = await searchParams;
   const activeSection = section === 'history' || section === 'roster' || section === 'regularisations' ? section : 'today';
@@ -204,6 +217,7 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
         regularisations={regularisations}
         reports={reports}
         balances={teamBalances}
+        loadBalance={refreshTeamBalance}
         history={history}
       />
     </div>

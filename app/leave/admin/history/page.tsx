@@ -165,9 +165,9 @@ export default function LeaveTrackerPage() {
   const historyRequestIdRef = useRef(0);
   const calendarRequestIdRef = useRef(0);
 
-  async function fetchHistory() {
+  async function fetchHistory(keepRows = false) {
     const myRequestId = ++historyRequestIdRef.current;
-    setLoading(true);
+    if (!keepRows) setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams();
@@ -184,14 +184,14 @@ export default function LeaveTrackerPage() {
       if (myRequestId !== historyRequestIdRef.current) return;
       if (!res.ok) {
         setError(data.error || `Could not load leave history (${res.status}).`);
-        setRows([]);
+        if (!keepRows) setRows([]);
         return;
       }
       setRows(data.requests ?? []);
     } catch {
       if (myRequestId !== historyRequestIdRef.current) return;
       setError('Could not reach the server — check your connection and retry.');
-      setRows([]);
+      if (!keepRows) setRows([]);
     } finally {
       if (myRequestId === historyRequestIdRef.current) setLoading(false);
     }
@@ -250,6 +250,12 @@ export default function LeaveTrackerPage() {
   useEffect(() => {
     if (view === 'calendar') loadCalendarMonth();
   }, [view, loadCalendarMonth, calendarRefreshSignal]);
+
+  useEffect(() => {
+    function onAttendanceChanged() { setCalendarRefreshSignal(signal => signal + 1); }
+    window.addEventListener('attendance:changed', onAttendanceChanged);
+    return () => window.removeEventListener('attendance:changed', onAttendanceChanged);
+  }, []);
 
   const { start: monthStart, end: monthEnd } = monthBounds(monthKey);
 
@@ -621,7 +627,7 @@ export default function LeaveTrackerPage() {
               <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-[var(--border)]">
                 <button
                   type="button"
-                  onClick={fetchHistory}
+                  onClick={() => void fetchHistory()}
                   disabled={loading}
                   className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors"
                 >
@@ -677,7 +683,7 @@ export default function LeaveTrackerPage() {
                   rows={department || office ? rows.filter((r) => (!department || r.department === department) && (!office || r.office === office)) : rows}
                   hrCorrection
                   allowHrCancel
-                  onChanged={fetchHistory}
+                  onChanged={() => void fetchHistory(true)}
                 />
               )}
             </>
@@ -690,7 +696,7 @@ export default function LeaveTrackerPage() {
           onClose={() => setRecordLeaveOpen(false)}
           onSuccess={() => {
             setRecordLeaveOpen(false);
-            if (view === 'table' && tab === 'history') fetchHistory();
+            if (view === 'table' && tab === 'history') void fetchHistory(true);
             if (view === 'calendar') setCalendarRefreshSignal((s) => s + 1);
           }}
         />

@@ -9,8 +9,8 @@ import { createLeaveClient } from '@/lib/leaveSupabase/server';
 import { getEmployeeBalanceBreakdown } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 import PersonalAttendanceReport from '@/components/leave/PersonalAttendanceReport';
-import LeaveBalanceCards from '@/components/leave/LeaveBalanceCards';
-import LeaveHistoryTable, { LeaveHistoryRow } from '@/components/leave/LeaveHistoryTable';
+import { MyLeaveBalanceSection, MyLeaveHistorySection } from '@/components/leave/MyLeaveSections';
+import type { LeaveHistoryRow } from '@/components/leave/LeaveHistoryTable';
 import WfhPanel from '@/components/leave/WfhPanel';
 import { getCorrectionAction, getCorrectionWindow, isCorrectableApproval, type LeavePunch } from '@/lib/leaveCorrectionEligibility';
 import { reportPublicError } from '@/lib/serverErrors';
@@ -55,8 +55,8 @@ type HistoryRow = {
 // given and the Status column already color-codes each one.
 type LeaveClient = Awaited<ReturnType<typeof createLeaveClient>>;
 
-async function MyLeaveHistory({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
-  const { data: historyRaw } = await selectAllRows<HistoryRow>((from, to) =>
+async function loadHistory(supabase: LeaveClient, employee: CurrentEmployee) {
+  const { data: historyRaw, error: historyError } = await selectAllRows<HistoryRow>((from, to) =>
       supabase
         .from('leave_requests')
         .select(
@@ -74,6 +74,10 @@ async function MyLeaveHistory({ supabase, employee }: { supabase: LeaveClient; e
         .range(from, to)
         .returns<HistoryRow[]>()
     );
+  if (historyError) {
+    reportPublicError(historyError, "load My Leave history");
+    throw new Error("Could not load leave history.");
+  }
   const history: LeaveHistoryRow[] = (historyRaw ?? [])
     .filter((r) => r.employees && r.leave_types)
     .map((r) => ({
@@ -121,24 +125,12 @@ async function MyLeaveHistory({ supabase, employee }: { supabase: LeaveClient; e
     if (result.error) reportPublicError(result.error, 'check closed leave against attendance');
     else punches = result.data ?? [];
   }
-  const rowsWithActions = history.map((row) => ({
+  return history.map(row => ({
     ...row, correctionAction: getCorrectionAction(row, correctionWindow, punches, row.office),
   }));
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-bold text-[var(--text-primary)] tracking-tight">My Leave History</h2>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">{history.length} record{history.length !== 1 ? 's' : ''} found</p>
-        </div>
-      </div>
-      <LeaveHistoryTable rows={rowsWithActions} showActions />
-    </div>
-  );
 }
 
-async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
+async function loadBalances(supabase: LeaveClient, employee: CurrentEmployee) {
   const [{ rows: balances, error: balanceError }, { config }] = await Promise.all([
     getEmployeeBalanceBreakdown(supabase, employee.id),
     getLeavePolicyConfig(supabase),
@@ -150,13 +142,31 @@ async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; 
     ? 'Paid leave is locked until HR confirms your joining details.'
     : unlock && unlock > new Date() ? 'Paid leave unlocks on ' + unlock.toISOString().slice(0, 10) + '.' : null;
 
-  return (
-    <>
-      {paidLeaveLock && <p className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">{paidLeaveLock}</p>}
-      {balanceError && <p role="alert" className="mb-3 text-sm text-amber-700 dark:text-amber-300">Could not verify all leave totals for this leave year.</p>}
-      <LeaveBalanceCards balances={paidLeaveLock ? balances.filter((balance) => balance.code === 'LWP') : balances} />
-    </>
-  );
+  return { balances: paidLeaveLock ? balances.filter(balance => balance.code === 'LWP') : balances,
+    paidLeaveLock, unavailable: !!balanceError };
+}
+
+async function refreshMyLeaveHistory() {
+  'use server';
+  const employee = await getCurrentEmployee();
+  if (!employee) throw new Error('Sign in to load your leave history.');
+  return loadHistory(await createLeaveClient(), employee);
+}
+
+async function refreshMyLeaveBalances() {
+  'use server';
+  const employee = await getCurrentEmployee();
+  if (!employee) throw new Error('Sign in to load your leave balances.');
+  return loadBalances(await createLeaveClient(), employee);
+}
+
+async function MyLeaveHistory({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
+  const rows = await loadHistory(supabase, employee).catch(() => null);
+  return <MyLeaveHistorySection initialRows={rows} load={refreshMyLeaveHistory} />;
+}
+
+async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; employee: CurrentEmployee }) {
+  return <MyLeaveBalanceSection initialData={await loadBalances(supabase, employee)} load={refreshMyLeaveBalances} />;
 }
 
 export default async function LeaveMeHome() {

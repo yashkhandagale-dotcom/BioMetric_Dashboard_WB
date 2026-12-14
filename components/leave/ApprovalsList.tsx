@@ -38,6 +38,7 @@ function LeaveRequestReview({ request, ...permissions }: {
   canApprove: boolean;
   canApproveAsHrSuperAdmin: boolean;
   canRemind: boolean;
+  onDecision: (decision: 'approved' | 'rejected') => void;
 }) {
   const [details, setDetails] = useState<ApprovalDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -167,24 +168,48 @@ export default function ApprovalsList({
   const [search, setSearch] = useState(queue.search);
   const [department, setDepartment] = useState(queue.department);
   const [expanded, setExpanded] = useState<string | null>(focusedLeaveId ? `leave-${focusedLeaveId}` : null);
-  const { kind, page, pageSize, totalRows, counts, departments } = queue;
-  const allCount = counts.leave + counts.wfh + counts.regularisation + counts.missed_punch;
+  const [reviewedKeys, setReviewedKeys] = useState<ReadonlySet<string>>(new Set());
+  const [decisionMessage, setDecisionMessage] = useState('');
+  const visibleLeaveRequests = requests.filter(request => !reviewedKeys.has(`leave-${request.id}`));
+  const visibleWfhRequests = wfhRequests.filter(request => !reviewedKeys.has(`wfh-${request.id}`));
+  const visibleRegularisations = regularisationRequests.filter(request => !reviewedKeys.has(`regularisation-${request.id}`));
+  const removedLeave = requests.length - visibleLeaveRequests.length;
+  const removedWfh = wfhRequests.length - visibleWfhRequests.length;
+  const removedRegularisations = regularisationRequests.length - visibleRegularisations.length;
+  const removed = removedLeave + removedWfh + removedRegularisations;
+  const { kind, page, pageSize, counts, departments } = queue;
+  const totalRows = Math.max(0, queue.totalRows - removed);
+  const leaveCount = Math.max(0, counts.leave - removedLeave);
+  const wfhCount = Math.max(0, counts.wfh - removedWfh);
+  const regularisationCount = Math.max(0, counts.regularisation - removedRegularisations);
+  const allCount = leaveCount + wfhCount + regularisationCount + counts.missed_punch;
   const tabs: { key: RequestKind; label: string; count: number }[] = [
     { key: 'all', label: 'All', count: allCount },
-    { key: 'leave', label: 'Leave', count: counts.leave },
-    { key: 'wfh', label: 'Work From Home', count: counts.wfh },
-    { key: 'regularisation', label: 'Regularisation', count: counts.regularisation },
+    { key: 'leave', label: 'Leave', count: leaveCount },
+    { key: 'wfh', label: 'Work From Home', count: wfhCount },
+    { key: 'regularisation', label: 'Regularisation', count: regularisationCount },
     { key: 'missed_punch', label: 'Missed Punch (Info)', count: counts.missed_punch },
   ];
   const pageItems: CombinedItem[] = [
-    ...requests.map((data) => ({ kind: 'leave' as const, id: data.id, data })),
-    ...wfhRequests.map((data) => ({ kind: 'wfh' as const, id: data.id, data })),
-    ...regularisationRequests.map((data) => ({ kind: 'regularisation' as const, id: data.id, data })),
+    ...visibleLeaveRequests.map((data) => ({ kind: 'leave' as const, id: data.id, data })),
+    ...visibleWfhRequests.map((data) => ({ kind: 'wfh' as const, id: data.id, data })),
+    ...visibleRegularisations.map((data) => ({ kind: 'regularisation' as const, id: data.id, data })),
     ...missedPunchRequests.map((data) => ({ kind: 'missed_punch' as const, id: data.id, data })),
   ];
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
   const rangeStart = (page - 1) * pageSize + 1;
-  const rangeEnd = Math.min(page * pageSize, totalRows);
+  const rangeEnd = Math.min(rangeStart + pageItems.length - 1, totalRows);
+
+  useEffect(() => {
+    function onQuickApproval(event: Event) {
+      const { requestId } = (event as CustomEvent<{ requestId: string }>).detail;
+      const key = `leave-${requestId}`;
+      setReviewedKeys(keys => new Set(keys).add(key));
+      setExpanded(current => current === key ? null : current);
+    }
+    window.addEventListener('leave:approved', onQuickApproval);
+    return () => window.removeEventListener('leave:approved', onQuickApproval);
+  }, []);
 
   function navigate(nextKind: RequestKind, nextPage: number, nextSearch = queue.search, nextDepartment = queue.department) {
     const params = new URLSearchParams();
@@ -198,6 +223,7 @@ export default function ApprovalsList({
 
   return (
     <div className="space-y-4" aria-busy={isLoadingPage}>
+      <p role="status" className={decisionMessage ? "text-sm text-[var(--text-primary)]" : "sr-only"}>{decisionMessage}</p>
         <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] pb-0.5">
           {tabs.map((t) => (
             <button
@@ -252,11 +278,15 @@ export default function ApprovalsList({
       {pageItems.length === 0 ? (
         <div className="bg-[var(--bg-elevated)]/40 border border-[var(--border)] rounded-xl p-8 text-center space-y-1">
           <p className="text-[var(--text-primary)] text-sm font-medium">
-            {!queue.search && !queue.department && totalRows === 0 ? 'All caught up' : 'No requests match your filters'}
+            {totalRows > 0 && removed > 0 ? 'This page has been reviewed' : !queue.search && !queue.department && totalRows === 0 ? 'All caught up' : 'No requests match your filters'}
           </p>
           <p className="text-[var(--text-muted)] text-xs">
-            {!queue.search && !queue.department && totalRows === 0 ? 'No pending requests right now.' : 'Try a different search term or department.'}
+            {totalRows > 0 && removed > 0 ? 'There are more pending requests in this queue.' : !queue.search && !queue.department && totalRows === 0 ? 'No pending requests right now.' : 'Try a different search term or department.'}
           </p>
+          {totalRows > 0 && removed > 0 && <button type="button" className="mt-2 text-sm font-semibold text-[var(--accent)]"
+            onClick={() => page > totalPages ? navigate(kind, totalPages) : startPageTransition(() => router.refresh())}>
+            Load remaining requests
+          </button>}
         </div>
       ) : (
         <>
@@ -274,6 +304,12 @@ export default function ApprovalsList({
             {pageItems.map((item) => {
               const key = `${item.kind}-${item.id}`;
               const open = expanded === key;
+              function recordDecision(decision: 'approved' | 'rejected') {
+                if (item.kind === 'leave') window.dispatchEvent(new CustomEvent('leave:approval-count-changed'));
+                setReviewedKeys(keys => new Set(keys).add(key));
+                setExpanded(current => current === key ? null : current);
+                setDecisionMessage(decision === 'approved' ? 'Request approved.' : 'Request rejected.');
+              }
               const infoOnly = item.kind === 'missed_punch';
               const label = item.kind === 'leave' ? item.data.leaveTypeLabel
                 : item.kind === 'wfh' ? 'Work From Home'
@@ -319,9 +355,10 @@ export default function ApprovalsList({
                   <div id={`approval-${key}`} hidden={!open} className="border-t border-[var(--border)] bg-[var(--bg-elevated)]/40 px-4 py-4 sm:px-6">
                     {open && (
                       <>
-                        {item.kind === 'leave' && <LeaveRequestReview request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind} />}
-                        {item.kind === 'wfh' && <WfhApprovalCard request={item.data} canApprove={canApprove} />}
-                        {item.kind === 'regularisation' && <RegularisationApprovalCard request={item.data} canApprove={canApprove} />}
+                        {item.kind === 'leave' && <LeaveRequestReview request={item.data} canApprove={canApprove} canApproveAsHrSuperAdmin={canApproveAsHrSuperAdmin} canRemind={canRemind}
+                          onDecision={recordDecision} />}
+                        {item.kind === 'wfh' && <WfhApprovalCard request={item.data} canApprove={canApprove} onDecision={recordDecision} />}
+                        {item.kind === 'regularisation' && <RegularisationApprovalCard request={item.data} canApprove={canApprove} onDecision={recordDecision} />}
                         {item.kind === 'missed_punch' && <MissedPunchApprovalCard request={item.data} />}
                       </>
                     )}

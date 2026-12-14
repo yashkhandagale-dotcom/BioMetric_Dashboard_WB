@@ -3,7 +3,6 @@
 import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import ConfirmDialog from '../ConfirmDialog';
 
 export type PendingRegularisationRequest = {
@@ -32,11 +31,12 @@ const FIELD_LABEL_CLASS =
 export default function RegularisationApprovalCard({
   request,
   canApprove,
+  onDecision,
 }: {
   request: PendingRegularisationRequest;
   canApprove: boolean;
+  onDecision: (decision: 'approved' | 'rejected') => void;
 }) {
-  const router = useRouter();
 
   const [rejecting, setRejecting] = useState(false);
   const [confirmingApprove, setConfirmingApprove] = useState(false);
@@ -46,7 +46,7 @@ export default function RegularisationApprovalCard({
   const [error, setError] = useState<string | null>(null);
   const bulkDecisionPath = `/api/leave/regularisations/bulk/${request.id}/decision`;
 
-  async function post(path: string, body?: object) {
+  async function post(decision: 'approved' | 'rejected', path: string, body?: object) {
     setLoading(true);
     setError(null);
 
@@ -66,7 +66,7 @@ export default function RegularisationApprovalCard({
       }
 
       invalidatePayableDays();
-      router.refresh();
+      onDecision(decision);
     } catch {
       setError('Could not reach the server — check your connection and retry.');
     } finally {
@@ -177,8 +177,8 @@ export default function RegularisationApprovalCard({
           cancelLabel="Cancel"
           onConfirm={() => {
             setConfirmingApprove(false);
-            if (request.dates) void post(bulkDecisionPath, { decision: 'approve' });
-            else void post(`/api/leave/regularisations/${request.id}/approve`);
+            if (request.dates) void post('approved', bulkDecisionPath, { decision: 'approve' });
+            else void post('approved', `/api/leave/regularisations/${request.id}/approve`);
           }}
           onCancel={() => setConfirmingApprove(false)}
         />
@@ -193,8 +193,8 @@ export default function RegularisationApprovalCard({
           cancelLabel="Cancel"
           onConfirm={() => {
             setConfirmingReject(false);
-            if (request.dates) void post(bulkDecisionPath, { decision: 'reject', comment });
-            else void post(`/api/leave/regularisations/${request.id}/reject`, { comment });
+            if (request.dates) void post('rejected', bulkDecisionPath, { decision: 'reject', comment });
+            else void post('rejected', `/api/leave/regularisations/${request.id}/reject`, { comment });
           }}
           onCancel={() => setConfirmingReject(false)}
         />

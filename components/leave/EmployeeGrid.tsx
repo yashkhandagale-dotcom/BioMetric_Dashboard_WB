@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, Users, X } from 'lucide-react';
 import EmployeeCard, { EmployeeWithBalances } from './EmployeeCard';
 import { useDebounce } from '@/lib/useDebounce';
@@ -16,12 +16,38 @@ const STATUS_OPTIONS = [
 ];
 
 export default function EmployeeGrid({
-  employees,
+  employees: initialEmployees,
   fyStartYear,
+  reloadEmployees,
 }: {
   employees: EmployeeWithBalances[];
   fyStartYear: number;
+  reloadEmployees: () => Promise<EmployeeWithBalances[]>;
 }) {
+  const [employees, setEmployees] = useState(initialEmployees);
+  const [directoryError, setDirectoryError] = useState(false);
+  const requestVersion = useRef(0);
+  const reload = useCallback(async () => {
+    const version = ++requestVersion.current;
+    try {
+      const rows = await reloadEmployees();
+      if (version === requestVersion.current) {
+        setEmployees(rows);
+        setDirectoryError(false);
+      }
+    } catch {
+      if (version === requestVersion.current) setDirectoryError(true);
+    }
+  }, [reloadEmployees]);
+  useEffect(() => {
+    setEmployees(initialEmployees);
+    function onChanged() { void reload(); }
+    window.addEventListener('leave:directory-changed', onChanged);
+    return () => {
+      requestVersion.current++;
+      window.removeEventListener('leave:directory-changed', onChanged);
+    };
+  }, [initialEmployees, reload]);
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState('');
   const [office, setOffice] = useState('');
@@ -85,6 +111,7 @@ export default function EmployeeGrid({
 
   return (
     <div className="space-y-5">
+      {directoryError && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">Could not update the employee directory. <button type="button" onClick={() => void reload()} className="underline">Retry</button></p>}
       {/* ── Executive Filter Bar ──────────────────────────────────── */}
       <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center gap-3">
