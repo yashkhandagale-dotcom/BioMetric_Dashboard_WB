@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { invalidatePayableDays } from '@/lib/payableDaysRevision';
 
-export default function LeaveCorrectionReview({ id, hr }: { id: string; hr: boolean }) {
+export default function LeaveCorrectionReview({ id, hr, requiresLwpReason = false }: { id: string; hr: boolean; requiresLwpReason?: boolean }) {
   const [verified, setVerified] = useState(false);
   const [note, setNote] = useState('');
   const [declining, setDeclining] = useState(false);
@@ -40,7 +40,7 @@ export default function LeaveCorrectionReview({ id, hr }: { id: string; hr: bool
         <input type="checkbox" checked={verified} onChange={(event) => setVerified(event.target.checked)} />
         I verified the attendance
       </label>}
-      <label className="block">Internal note (optional)
+      <label className="block">{requiresLwpReason ? 'Reason for marking LWP (visible to employee)' : 'Internal note (optional)'}
         <textarea className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--bg-surface)] p-2"
           maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
@@ -50,9 +50,9 @@ export default function LeaveCorrectionReview({ id, hr }: { id: string; hr: bool
           maxLength={1000} value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} />
       </label>}
       <div className="flex gap-2">
-        {!declining && <button type="button" disabled={busy || (hr && !verified)} onClick={() => review(hr ? 'apply' : 'approve')}
+        {!declining && <button type="button" disabled={busy || (hr && !verified) || (requiresLwpReason && !note.trim())} onClick={() => review(hr ? 'apply' : 'approve')}
           className="rounded bg-[var(--accent)] px-3 py-1.5 font-semibold text-white disabled:opacity-50">
-          {hr ? 'Apply correction' : 'Approve extra leave'}
+          {requiresLwpReason ? 'Apply as LWP' : hr ? 'Apply correction' : 'Approve extra leave'}
         </button>}
         <button type="button" disabled={busy || (declining && !rejectionReason.trim())}
           onClick={() => declining ? void review('decline') : setDeclining(true)}

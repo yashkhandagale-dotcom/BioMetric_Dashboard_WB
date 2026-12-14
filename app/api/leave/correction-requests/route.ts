@@ -6,23 +6,24 @@ import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
 import { getCorrectionWindow, getSelfCorrectionBlock } from '@/lib/leaveCorrectionEligibility';
 
+const correctableTypes = ['SL', 'CL', 'PL', 'LWP'];
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function POST(req: NextRequest) {
   const employee = await getCurrentEmployee();
   if (!employee) return NextResponse.json({ error: 'Sign in to request a correction.' }, { status: 401 });
-  const { requestId, kind, endDate, totalDays, reason, session } = await req.json().catch(() => ({}));
+  const { requestId, kind, endDate, totalDays, reason, session, leaveTypeCode } = await req.json().catch(() => ({}));
   const end = typeof endDate === 'string' && isoDate.test(endDate) ? new Date(`${endDate}T00:00:00Z`) : null;
-  if (typeof requestId !== 'string' || !['early_return', 'extra_leave'].includes(kind) ||
+  if (typeof requestId !== 'string' || !['early_return', 'extra_leave', 'leave_type', 'half_day_session'].includes(kind) ||
       typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000 ||
       !end || !Number.isFinite(end.getTime()) || end.toISOString().slice(0, 10) !== endDate ||
       typeof totalDays !== 'number' || totalDays < 0 || !Number.isInteger(totalDays * 2) ||
-      (totalDays === 0.5 && !['AM', 'PM'].includes(session))) {
+      (totalDays === 0.5 && kind !== 'leave_type' && !['AM', 'PM'].includes(session))) {
     return NextResponse.json({ error: 'Enter valid corrected dates, days, and a reason.' }, { status: 400 });
   }
   const db = createLeaveServiceClient();
   const { data: original } = await db.from('leave_requests')
-    .select('id, start_date, end_date, total_days, is_half_day, half_day_session, status, updated_at, advance_pl_state')
+    .select('id, start_date, end_date, total_days, is_half_day, half_day_session, status, updated_at, advance_pl_state, leave_types(code)')
     .eq('id', requestId).eq('employee_id', employee.id).in('status', ['approved', 'auto_lwp']).maybeSingle();
   if (!original) return NextResponse.json({ error: 'Approved leave was not found.' }, { status: 404 });
   const block = getSelfCorrectionBlock({
@@ -40,6 +41,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'The payroll period for this leave has closed. Check My Leave for your correction options.' }, { status: 409 });
   }
   const originalDays = Number(original.total_days);
+  const originalType = (Array.isArray(original.leave_types) ? original.leave_types[0] : original.leave_types)?.code;
+  if ((kind === 'leave_type' || kind === 'half_day_session') &&
+      (totalDays !== originalDays || endDate !== original.end_date)) {
+    return NextResponse.json({ error: 'Keep the dates and number of days the same for this correction.' }, { status: 400 });
+  }
+  if (kind === 'leave_type' && (!correctableTypes.includes(originalType) ||
+      !correctableTypes.includes(leaveTypeCode) || leaveTypeCode === originalType ||
+      (original.is_half_day && session !== original.half_day_session))) {
+    return NextResponse.json({ error: 'Choose a different leave type and keep the existing session.' }, { status: 400 });
+  }
+  if (kind === 'half_day_session' && (!original.is_half_day || originalDays !== 0.5 || session === original.half_day_session)) {
+    return NextResponse.json({ error: 'Choose a different AM or PM session for this half-day leave.' }, { status: 400 });
+  }
   if (totalDays > 0 && getFYStartYear(new Date(`${original.start_date}T12:00:00`)) !==
     getFYStartYear(new Date(`${endDate}T12:00:00`))) {
     return NextResponse.json({ error: 'This correction crosses the March 25 leave-year cutoff. Record the dates in each leave year separately.' }, { status: 400 });
@@ -69,6 +83,9 @@ export async function POST(req: NextRequest) {
     new_end_date: endDate,
     new_total_days: totalDays,
     new_half_day_session: totalDays === 0.5 ? session : null,
+    new_leave_type_code: kind === 'leave_type' ? leaveTypeCode : null,
+    original_leave_type_code: originalType ?? null,
+    original_half_day_session: original.half_day_session,
     employee_reason: reason.trim(),
     original_updated_at: original.updated_at,
     manager_id: managerId,
@@ -94,7 +111,7 @@ export async function PATCH(req: NextRequest) {
   }
   const db = createLeaveServiceClient();
   const { data: correction } = await db.from('leave_correction_requests')
-    .select('status, manager_id, leave_request_id, leave_requests(employee_id)')
+    .select('status, manager_id, leave_request_id, new_leave_type_code, leave_requests(employee_id)')
     .eq('id', id).maybeSingle();
   const original = Array.isArray(correction?.leave_requests) ? correction.leave_requests[0] : correction?.leave_requests;
   if (!correction || !original) return NextResponse.json({ error: 'Correction unavailable.' }, { status: 404 });
@@ -115,6 +132,9 @@ export async function PATCH(req: NextRequest) {
   if (decision === 'decline' &&
       (typeof rejectionReason !== 'string' || !rejectionReason.trim() || rejectionReason.length > 1000)) {
     return NextResponse.json({ error: 'Enter a reason the employee can see.' }, { status: 400 });
+  }
+  if (decision === 'apply' && correction.new_leave_type_code === 'LWP' && !note?.trim()) {
+    return NextResponse.json({ error: 'Enter a reason for marking Leave Without Pay.' }, { status: 400 });
   }
   if (decision === 'apply') {
     const { error } = await db.rpc('fn_apply_requested_leave_correction', {
