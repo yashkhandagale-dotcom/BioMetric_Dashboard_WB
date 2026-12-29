@@ -117,7 +117,19 @@ async function handleReport(req: NextRequest) {
   const saved = await db.from('payroll_closes').select('snapshot').eq('period', monthStartISO).maybeSingle();
   const unavailable = saved.error?.code === 'PGRST205' || saved.error?.code === '42P01';
   if (saved.error && !unavailable) return conflict('Could not verify payroll history. Retry before exporting.');
-  if (saved.data) return NextResponse.json(saved.data.snapshot);
+  if (saved.data) {
+    const snapshot = saved.data.snapshot;
+    // Older snapshots kept source dates only in the ledger. Never infer them from live leave.
+    if (snapshot.employees.some((e: { lwpDays: number; lwpDates?: string[] }) => e.lwpDays && !e.lwpDates)) {
+      const archived = await db.from('payroll_closes').select('ledger').eq('period', monthStartISO).single();
+      const entries = (archived.data?.ledger as Ledger | undefined)?.[monthStartISO];
+      for (const row of snapshot.employees) {
+        const entry = entries?.[row.employeeId];
+        if (entry && entry.days === row.lwpDays) row.lwpDates ??= entry.dates;
+      }
+    }
+    return NextResponse.json(snapshot);
+  }
   const mumbai = await db.from('attendance_records').select('date').eq('office_code', 'MUM')
     .gte('date', monthStartISO).lte('date', monthEndISO < clock.today ? monthEndISO : clock.today).limit(1);
   if (mumbai.error) return conflict('Could not verify Mumbai biometric attendance.');
@@ -383,6 +395,7 @@ async function handleReport(req: NextRequest) {
       standardBaseDays: STANDARD_MONTH_BASE,
       totalDaysInMonth: employeeGrossDays,
       lwpDays,
+      lwpDates: category === 'FF_EXITED' && fnfMap.has(emp.id) ? [] : sources.get(emp.id) ?? [],
       unmarkedAbsentDays,
       totalDeductedDays,
       availableBalances: {

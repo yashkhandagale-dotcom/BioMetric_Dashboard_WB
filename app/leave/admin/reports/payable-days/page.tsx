@@ -6,6 +6,7 @@ import { getPayableDaysRevision, subscribeToPayableDays, invalidatePayableDays }
 import Link from 'next/link';
 import {
   FileSpreadsheet,
+  FileText,
   Download,
   Calendar,
   Filter,
@@ -93,6 +94,7 @@ interface ReportEmployee {
   standardBaseDays?: number;
   totalDaysInMonth: number;
   lwpDays: number;
+  lwpDates?: string[];
   unmarkedAbsentDays?: number;
   totalDeductedDays?: number;
   availableBalances?: {
@@ -523,7 +525,14 @@ export default function PayableDaysReportPage() {
     }
   }
 
-  async function downloadReport(format: 'excel' | 'csv', freshReport: ReportData, employees: ReportEmployee[]) {
+  async function downloadReport(format: 'excel' | 'csv' | 'pdf', freshReport: ReportData, employees: ReportEmployee[]) {
+    const period = freshReport.year + '_' + String(freshReport.month).padStart(2, '0');
+    if (format === 'pdf') {
+      const { payableDaysPdf } = await import('@/lib/payableDaysPdf');
+      const status = freshReport.finalisedAt ? 'Finalised' : 'Draft';
+      payableDaysPdf(freshReport, employees).save('Payroll_Payable_Days_' + period + '_' + status + '.pdf');
+      return;
+    }
     const exportRows = employees.map((emp) => ({
       'Employee Code': emp.employeeCode,
       'Name': emp.name,
@@ -547,7 +556,6 @@ export default function PayableDaysReportPage() {
       'Net Payable Days': emp.payableDays,
       'Notes': emp.notes || '',
     }));
-    const period = freshReport.year + '_' + String(freshReport.month).padStart(2, '0');
     if (format === 'excel') {
       const label = freshReport.monthLabel.replace(/\s+/g, '_');
       await exportRowsAsExcel(exportRows, 'Payroll_Payable_Days_' + period + '_' + label + '.xlsx', 'Payable Days ' + freshReport.monthLabel);
@@ -560,6 +568,7 @@ export default function PayableDaysReportPage() {
   const locked = Boolean(reportData?.finalisedAt);
   const needsConsent = !locked && reportData?.employees.some(e => (e.unmarkedAbsentDays ?? 0) > 0) && !recordedOnly;
   const adjustmentRows = reportData?.employees.filter(e => e.adjustments.length) ?? [];
+  const exportDisabled = needsConsent || reportData?.exportBlocked || provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false;
   const closeBlocked = reportData?.blocked || (needsConsent ? 'Confirm recorded LWP only to continue.' : '');
 
   async function finalise() {
@@ -582,7 +591,7 @@ export default function PayableDaysReportPage() {
     } finally { setExporting(false); }
   }
 
-  async function exportFreshReport(format: 'excel' | 'csv') {
+  async function exportFreshReport(format: 'excel' | 'csv' | 'pdf') {
     if (!reportData || provisional || reportData.provisional || exporting || needsConsent || reportData.exportBlocked) return;
     setExporting(true);
     setError(null);
@@ -621,7 +630,7 @@ export default function PayableDaysReportPage() {
         title="Monthly Payable-Days Export"
         description="Calculate calendar-month gross days netted against salary-cycle (25th to 24th) LWP leave for payroll."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={!activeMonth}
@@ -650,7 +659,7 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={() => void exportFreshReport('excel')}
-              disabled={needsConsent || reportData?.exportBlocked || provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={exportDisabled}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download formatted Excel sheet'}
             >
@@ -660,12 +669,22 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={() => void exportFreshReport('csv')}
-              disabled={needsConsent || reportData?.exportBlocked || provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={exportDisabled}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download CSV'}
             >
               <Download size={15} />
               {exporting ? 'Refreshing…' : 'Export CSV'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void exportFreshReport('pdf')}
+              disabled={exportDisabled}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download PDF'}
+            >
+              <FileText size={15} />
+              {exporting ? 'Refreshing…' : 'Export PDF'}
             </button>
           </div>
         }
@@ -676,7 +695,7 @@ export default function PayableDaysReportPage() {
         <section className="space-y-3 rounded-2xl border border-[var(--border)] p-5">
           <h2 className="text-sm font-semibold">Exclude employees from Payable Days</h2>
           <p className="text-sm text-[var(--text-secondary)]">
-            Checked employees are hidden from the report and excluded from Excel and CSV. Settings are saved in this browser.
+            Checked employees are hidden from the report and excluded from Excel, CSV and PDF. Settings are saved in this browser.
           </p>
           <div className="max-h-64 overflow-y-auto rounded-lg border border-[var(--border)]">
             {[...reportData.employees].sort((a, b) => a.name.localeCompare(b.name)).map((emp) => (
@@ -811,7 +830,7 @@ export default function PayableDaysReportPage() {
       {activeMonth && (provisional || reportData?.provisional) && (
         <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
           <strong>Provisional report</strong> — Attendance is reviewed through yesterday.
-          Excel and CSV exports open on the 25th at 00:00 IST, subject to attendance checks.
+          Excel, CSV and PDF exports open on the 25th at 00:00 IST, subject to attendance checks.
         </div>
       )}
 
