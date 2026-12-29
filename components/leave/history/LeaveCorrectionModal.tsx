@@ -41,12 +41,23 @@ export interface LeaveCorrectionModalProps {
   onSuccess: () => void;
 }
 
+const LEAVE_TYPE_OPTIONS: { code: 'SL' | 'CL' | 'PL' | 'LWP'; label: string }[] = [
+  { code: 'SL', label: 'Sick Leave (SL)' },
+  { code: 'CL', label: 'Casual Leave (CL)' },
+  { code: 'PL', label: 'Planned Leave (PL)' },
+  { code: 'LWP', label: 'Leave Without Pay (LWP)' },
+];
+
 export default function LeaveCorrectionModal({
   correctingRow,
   onClose,
   onSuccess,
 }: LeaveCorrectionModalProps) {
-  const [correctMode, setCorrectMode] = useState<'adjust' | 'reverse'>('adjust');
+  const availableTargetTypes = LEAVE_TYPE_OPTIONS.filter((opt) => opt.code !== correctingRow.leaveTypeCode);
+  const [correctMode, setCorrectMode] = useState<'adjust' | 'change_type' | 'reverse'>('adjust');
+  const [newLeaveTypeCode, setNewLeaveTypeCode] = useState<'SL' | 'CL' | 'PL' | 'LWP'>(
+    availableTargetTypes[0]?.code ?? 'SL'
+  );
   const [adjustedDays, setAdjustedDays] = useState<number>(correctingRow.totalDays);
   const [adjustedStartDate, setAdjustedStartDate] = useState(correctingRow.startDate);
   const [adjustedEndDate, setAdjustedEndDate] = useState(correctingRow.endDate);
@@ -90,19 +101,28 @@ export default function LeaveCorrectionModal({
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
+      const payload =
+        correctMode === 'change_type'
+          ? {
+              action: 'change_type',
+              newLeaveTypeCode,
+              reason: correctionReason.trim(),
+              requestVersion: correctingRow.updatedAt,
+            }
+          : {
+              action: correctMode,
+              reason: correctionReason.trim(),
+              newTotalDays: correctMode === 'adjust' ? adjustedDays : 0,
+              newStartDate: adjustedStartDate,
+              newEndDate: adjustedEndDate,
+              requestVersion: correctingRow.updatedAt,
+              firstDayHalfDay,
+              firstDaySession: halfDaySession,
+            };
       const res = await fetch(`/api/leave/requests/${correctingRow.id}/correct`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: correctMode,
-          reason: correctionReason.trim(),
-          newTotalDays: correctMode === 'adjust' ? adjustedDays : 0,
-          newStartDate: adjustedStartDate,
-          newEndDate: adjustedEndDate,
-          requestVersion: correctingRow.updatedAt,
-          firstDayHalfDay,
-          firstDaySession: halfDaySession,
-        }),
+        body: JSON.stringify(payload),
       });
       const text = await res.text();
       const body = text ? JSON.parse(text) : {};
@@ -135,8 +155,8 @@ export default function LeaveCorrectionModal({
           <button
             type="button"
             onClick={handleConfirmCorrect}
-            disabled={isSubmitting || !correctionReason.trim()}
-            className={`px-4 py-2 rounded-xl text-xs font-bold text-white transition-colors shadow-2xs ${
+            disabled={isSubmitting || !correctionReason.trim() || (correctMode === 'change_type' && newLeaveTypeCode === correctingRow.leaveTypeCode)}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-white transition-colors shadow-2xs ${
               correctMode === 'reverse'
                 ? 'bg-red-600 hover:bg-red-500 disabled:opacity-50'
                 : 'bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50'
@@ -146,6 +166,8 @@ export default function LeaveCorrectionModal({
               ? 'Saving…'
               : correctMode === 'reverse'
               ? 'Confirm Full Reversal'
+              : correctMode === 'change_type'
+              ? `Change to ${newLeaveTypeCode}`
               : 'Save Correction'}
           </button>
         </>
@@ -173,32 +195,90 @@ export default function LeaveCorrectionModal({
         </div>
 
         {/* Mode Switcher */}
-        <div className="grid grid-cols-2 gap-1 bg-[var(--bg-elevated)] p-1 rounded-xl border border-[var(--border)]">
+        <div role="tablist" aria-label="Correction action" className="grid grid-cols-3 gap-1 bg-[var(--bg-elevated)] p-1 rounded-xl border border-[var(--border)]">
           <button
             type="button"
+            role="tab"
+            aria-selected={correctMode === 'adjust'}
             onClick={() => setCorrectMode('adjust')}
-            className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${
+            className={`min-h-[40px] py-1.5 px-1 text-xs font-bold rounded-lg transition-colors ${
               correctMode === 'adjust'
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            ✏️ Adjust Leave Days
+            Adjust Days
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={correctMode === 'change_type'}
+            onClick={() => setCorrectMode('change_type')}
+            className={`min-h-[40px] py-1.5 px-1 text-xs font-bold rounded-lg transition-colors ${
+              correctMode === 'change_type'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            Change Type
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={correctMode === 'reverse'}
             onClick={() => setCorrectMode('reverse')}
-            className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${
+            className={`min-h-[40px] py-1.5 px-1 text-xs font-bold rounded-lg transition-colors ${
               correctMode === 'reverse'
                 ? 'bg-red-500/15 text-red-700 dark:text-red-300 border border-red-500/25 shadow-2xs'
                 : 'text-[var(--text-muted)] hover:text-red-600'
             }`}
           >
-            🔄 Full Reverse (0 days)
+            Full Reverse
           </button>
         </div>
 
-        {correctMode === 'adjust' ? (
+        {correctMode === 'change_type' ? (
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="new-leave-type" className="block text-xs font-medium text-[var(--text-muted)] mb-1">
+                New leave type <span className="text-red-500">*</span>
+              </label>
+              <select
+                id="new-leave-type"
+                value={newLeaveTypeCode}
+                onChange={(e) => setNewLeaveTypeCode(e.target.value as 'SL' | 'CL' | 'PL' | 'LWP')}
+                className="min-h-[40px] w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-xs font-semibold text-[var(--text-primary)] outline-none focus:ring-2 focus:ring-[var(--accent)]/30 focus:border-[var(--accent)]"
+              >
+                {availableTargetTypes.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs ${
+              newLeaveTypeCode === 'LWP'
+                ? 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300'
+                : 'bg-sky-500/10 border-sky-500/20 text-sky-700 dark:text-sky-300'
+            }`}>
+              {newLeaveTypeCode === 'LWP' ? (
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  Transfer: {correctingRow.leaveTypeCode} → {newLeaveTypeCode} ({correctingRow.totalDays.toFixed(1)} day{correctingRow.totalDays === 1 ? '' : 's'})
+                </p>
+                <p className="text-[11px] opacity-90">
+                  {correctingRow.totalDays.toFixed(1)} day(s) will be refunded to {correctingRow.leaveTypeCode} and debited from {newLeaveTypeCode}.
+                  {newLeaveTypeCode === 'LWP' ? ' The reason below will be recorded as the mandatory LWP override reason.' : ' Fails safely if the target balance is insufficient.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : correctMode === 'adjust' ? (
           <div className="space-y-3.5">
             <div className="grid grid-cols-2 gap-2 text-xs">
               <label>Start date
@@ -361,6 +441,8 @@ export default function LeaveCorrectionModal({
             placeholder={
               correctMode === 'adjust'
                 ? "e.g. 'First day was a half day, employee attended in the afternoon.'"
+                : correctMode === 'change_type'
+                ? "e.g. 'Marked as CL by mistake; employee submitted medical note for SL.'"
                 : "e.g. 'Employee actually attended that day — marked in error.'"
             }
             className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:ring-2 focus:ring-[var(--accent)]/30 focus:border-[var(--accent)]"
