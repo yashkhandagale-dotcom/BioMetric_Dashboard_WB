@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
+import { adjustedDays, nextCycle, type Ledger, type SettlementReview } from '@/lib/payrollLedger';
+import { reviewLedger } from '@/lib/leaveSupabase/payrollClose';
 import { payrollPeriod, payrollToday } from '@/lib/payrollPeriod';
 import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
-import { createLeaveClient } from '@/lib/leaveSupabase/server';
+import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getLwpDaysForEmployees } from '@/lib/leaveSupabase/lwpDayCount';
 import { getSavedFnFPayrollDays } from '@/lib/leaveSupabase/fnfCalculator';
@@ -44,6 +47,8 @@ async function handleReport(req: NextRequest) {
   }
 
   const clock = payrollToday();
+  let closeVersion = '';
+  let recordedOnly = false;
   let year: number;
   let month: number; // 1-12
   let clampNewJoiners = false; // default: full month (spec requirement)
@@ -53,6 +58,11 @@ async function handleReport(req: NextRequest) {
   if (req.method === 'POST') {
     try {
       const body = await req.json();
+      if (body.action === 'finalise') {
+        if (!body.version || typeof body.version !== 'string') return NextResponse.json({ error: 'Refresh the report.' }, { status: 409 });
+        closeVersion = body.version;
+        recordedOnly = body.recordedOnly === true;
+      }
       year = Number(body.year);
       month = Number(body.month);
       if (typeof body.clampNewJoiners === 'boolean') clampNewJoiners = body.clampNewJoiners;
@@ -91,6 +101,21 @@ async function handleReport(req: NextRequest) {
   const lwpWindowStart = lwpStartDate.toISOString().slice(0, 10);
   const lwpWindowEnd = period.end;
 
+  const db = createLeaveServiceClient();
+  const conflict = (error: string) => NextResponse.json({ error }, { status: 409 });
+  const saved = await db.from('payroll_closes').select('snapshot').eq('period', monthStartISO).maybeSingle();
+  const unavailable = saved.error?.code === 'PGRST205' || saved.error?.code === '42P01';
+  if (saved.error && !unavailable) return conflict('Could not verify payroll history. Retry before exporting.');
+  if (saved.data) return NextResponse.json(saved.data.snapshot);
+  const latest = unavailable ? null : await db.from('payroll_closes').select('period,ledger')
+    .order('period', { ascending: false }).limit(1).maybeSingle();
+  if (latest?.error) return conflict('Could not verify previous payroll.');
+  const previous: string | null = latest?.data?.period ?? null;
+  const expected = previous ? nextCycle(previous) : null;
+  const blocked = unavailable ? 'Finalisation needs database migration 0040.'
+    : expected && expected !== monthStartISO ? 'Next open payroll is ' + expected.slice(0, 7) + '. Other months are view only.'
+    : excludeExited ? 'Include exited employees to finalise the full roster.' : '';
+  if (closeVersion && (blocked || preview || period.provisional)) return conflict(blocked || 'Cannot finalise a preview.');
   const supabase = await createLeaveClient();
 
   // 2. Fetch non-deleted employees
@@ -99,7 +124,7 @@ async function handleReport(req: NextRequest) {
     .select('id, employee_code, full_name, department, office, employment_status, date_of_joining, date_of_exit, is_deleted')
     .neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE)
     .eq('is_deleted', false)
-    .order('full_name', { ascending: true });
+    .order('full_name', { ascending: true }).order('id');
 
   if (empErr) {
     return NextResponse.json({ error: reportPublicError(empErr, "app/api/leave/admin/reports/payable-days") }, { status: 500 });
@@ -200,12 +225,13 @@ async function handleReport(req: NextRequest) {
   const employeeIds = eligibleEmployees.map((e) => e.emp.id);
   const joiningDates = new Map(eligibleEmployees.flatMap(({ emp }) =>
     emp.date_of_joining ? [[emp.id, emp.date_of_joining] as const] : []));
+  const sources = new Map<string, string[]>();
   const { countMap: lwpCountMap, error: lwpErr } = await getLwpDaysForEmployees(
     supabase,
     employeeIds,
     lwpWindowStart,
     lwpWindowEnd,
-    joiningDates,
+    joiningDates, sources,
   );
 
   if (lwpErr) {
@@ -223,20 +249,26 @@ async function handleReport(req: NextRequest) {
     return joining?.defer && (!emp.date_of_exit || emp.date_of_exit > previousMonthEnd)
       ? [{ id: emp.id, grossDays: joining.grossDays }] : [];
   });
+  const carrySources = new Map<string, string[]>();
+  const carryLwp = new Map<string, number>();
   const priorCarry = new Map<string, number>();
   try {
     const options = { includePendingRegularisations: true, payrollAbsenceCoverage: true };
     const priorIds = priorJoiners.filter(({ id }) => joiningDates.get(id)! <= previousWindowEnd).map(({ id }) => id);
-    const [{ absentees }, previousLwp] = await Promise.all([
+    const [{ absentees, halfDayCandidates }, previousLwp] = await Promise.all([
       getAttendanceExceptionsRange(supabase, lwpWindowStart, period.attendanceEnd, options),
-      priorIds.length ? getLwpDaysForEmployees(supabase, priorIds, previousWindowStart, previousWindowEnd, joiningDates) : null,
+      priorIds.length ? getLwpDaysForEmployees(supabase, priorIds, previousWindowStart, previousWindowEnd, joiningDates, carrySources) : null,
     ]);
     if (previousLwp?.error) throw new Error(previousLwp.error);
     for (const a of absentees ?? []) {
       const current = unmarkedAbsentCountMap.get(a.employeeId) ?? 0;
       unmarkedAbsentCountMap.set(a.employeeId, current + (a.dayCount ?? 1));
     }
+    for (const h of halfDayCandidates) {
+      unmarkedAbsentCountMap.set(h.employeeId, (unmarkedAbsentCountMap.get(h.employeeId) ?? 0) + 0.5);
+    }
     for (const { id, grossDays } of priorJoiners) {
+      carryLwp.set(id, previousLwp?.countMap.get(id) ?? 0);
       priorCarry.set(id, netPayDays(grossDays, previousLwp?.countMap.get(id) ?? 0));
     }
   } catch (err) {
@@ -352,7 +384,40 @@ async function handleReport(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({
+  let review;
+  try {
+    review = await reviewLedger(db, expected === monthStartISO ? latest?.data?.ledger as Ledger : {}, joiningDates);
+  } catch {
+    return conflict('Previous LWP could not be reconciled. Check the original leave dates.');
+  }
+  const { ledger, changes } = review;
+  const settlement: SettlementReview[] = [];
+  const names = new Map((employees ?? []).map(e => [e.id, e.full_name]));
+  ledger[monthStartISO] = {};
+  const adjusted = resultRows.map(row => {
+    const id = row.employeeId;
+    const exited = row.category === 'FF_EXITED';
+    const adjustments = exited ? [] : changes.get(id) ?? [];
+    if (!exited) changes.delete(id);
+    // Joining-month deferrals are already netted from live LWP on carry-in.
+    if (!exited && !getJoiningMonthPay(row.dateOfJoining, monthEndISO, STANDARD_MONTH_BASE)?.defer) {
+      ledger[monthStartISO][id] = { days: row.lwpDays, dates: sources.get(id) ?? [] };
+    }
+    if (previous && ledger[previous] && carryLwp.has(id)) {
+      ledger[previous][id] = { days: carryLwp.get(id)!, dates: carrySources.get(id) ?? [] };
+    }
+    const delta = adjustedDays(row.payableDays, adjustments);
+    totalPayableDaysSum += delta.payableDays - row.payableDays;
+    return { ...row, ...delta, totalDeductedDays: row.totalDeductedDays + delta.priorDebits - delta.priorCredits };
+  });
+  for (const [employeeId, entries] of changes) {
+    for (const entry of entries) settlement.push({ ...entry, employeeId, name: names.get(employeeId) ?? employeeId });
+  }
+  const needsReview = adjusted.some(e => e.payableDays < 0 || (e.category !== 'FF_EXITED' && e.lwpDays > e.totalDaysInMonth));
+  const report = {
+    previous, settlement,
+    exportBlocked: needsReview || Boolean(expected && expected !== monthStartISO),
+    blocked: needsReview ? 'Review deductions exceeding available pay before closing.' : blocked,
     year,
     month,
     monthLabel: `${MONTH_NAMES[month - 1]} ${year}`,
@@ -380,6 +445,17 @@ async function handleReport(req: NextRequest) {
       totalUnmarkedAbsentDays: Math.round(totalUnmarkedAbsentDaysSum * 100) / 100,
       unmarkedAbsentEmployeeCount: resultRows.filter((r) => (r.unmarkedAbsentDays ?? 0) > 0).length,
     },
-    employees: resultRows,
+    employees: adjusted,
+  };
+  const version = createHash('sha256').update(JSON.stringify([report, ledger])).digest('hex');
+  if (!closeVersion) return NextResponse.json({ ...report, version });
+  if (version !== closeVersion) return conflict('Payroll changed. Refresh and review the latest figures before finalising.');
+  if (needsReview || !hasAttendance || !adjusted.length) return conflict('Check attendance and deductions before closing.');
+  if (totalUnmarkedAbsentDaysSum && !recordedOnly) return conflict('Confirm recorded LWP only before finalising.');
+  const snapshot = { ...report, version, finalisedAt: new Date().toISOString(), recordedOnly };
+  const { error } = await db.from('payroll_closes').insert({
+    period: monthStartISO, previous, closed_by: requester.id, snapshot, ledger,
   });
+  if (error) return conflict('Payroll could not be closed. Refresh to check for a concurrent close.');
+  return NextResponse.json(snapshot);
 }

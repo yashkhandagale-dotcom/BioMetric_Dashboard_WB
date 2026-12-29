@@ -78,6 +78,9 @@ interface UnmarkedReportResponse {
 }
 
 interface ReportEmployee {
+  adjustments: import('@/lib/payrollLedger').Adjustment[];
+  priorDebits: number;
+  priorCredits: number;
   employeeId: string;
   employeeCode: string;
   name: string;
@@ -105,7 +108,18 @@ interface ReportEmployee {
   notes?: string;
 }
 
+function adjustmentDetails(emp: ReportEmployee) {
+  return emp.adjustments.map(a => a.period.slice(0, 7) + (a.delta > 0 ? ' deduct ' : ' credit ') +
+    Math.abs(a.delta) + 'd · ' + a.dates.join(', ')).join('; ');
+}
+
 interface ReportData {
+  version: string;
+  previous: string | null;
+  finalisedAt?: string;
+  blocked: string;
+  exportBlocked: boolean;
+  settlement: import('@/lib/payrollLedger').SettlementReview[];
   provisional: boolean;
   year: number;
   month: number;
@@ -181,13 +195,8 @@ export default function PayableDaysReportPage() {
   const [excludeExited, setExcludeExited] = useState(lastView?.excludeExited ?? false);
 
   const [exporting, setExporting] = useState(false);
-  const [exportWarning, setExportWarning] = useState<{
-    format: 'excel' | 'csv';
-    report: ReportData;
-    employees: ReportEmployee[];
-    affectedIds: string[];
-    unresolvedDays: number;
-  } | null>(null);
+  const [acknowledged, setAcknowledged] = useState('');
+  const [confirmVersion, setConfirmVersion] = useState('');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [hasGenerated, setHasGenerated] = useState(lastView?.hasGenerated ?? false);
@@ -495,7 +504,11 @@ export default function PayableDaysReportPage() {
       'Exit Date': emp.dateOfExit ?? (format === 'excel' ? '—' : ''),
       'Standard Base Days': emp.standardBaseDays ?? 30,
       'Gross Days in Month': emp.totalDaysInMonth,
-      'Approved LWP Days': emp.lwpDays,
+      'Payroll status': freshReport.finalisedAt ? 'Finalised' : 'Draft',
+      'Recorded LWP Days': emp.lwpDays,
+      'Previous LWP deductions': emp.priorDebits,
+      'Previous LWP credits': emp.priorCredits,
+      'Original cycles and leave dates': emp.adjustments.map(a => a.period.slice(0, 7) + ' ' + a.delta + 'd ' + a.dates.join(', ')).join('; '),
       'Unmarked Absence Days': emp.unmarkedAbsentDays ?? 0,
       'Total Deductions': emp.totalDeductedDays ?? emp.lwpDays,
       'Current Month Payable Days': emp.currentPayableDays ?? emp.payableDays,
@@ -513,8 +526,34 @@ export default function PayableDaysReportPage() {
     }
   }
 
+  const recordedOnly = Boolean(reportData && acknowledged === reportData.version);
+  const locked = Boolean(reportData?.finalisedAt);
+  const needsConsent = !locked && reportData?.employees.some(e => (e.unmarkedAbsentDays ?? 0) > 0) && !recordedOnly;
+  const adjustmentRows = reportData?.employees.filter(e => e.adjustments.length) ?? [];
+  const closeBlocked = reportData?.blocked || (needsConsent ? 'Confirm recorded LWP only to continue.' : '');
+
+  async function finalise() {
+    if (!reportData || confirmVersion !== reportData.version || exporting || closeBlocked || locked) return;
+    setConfirmVersion('');
+    setExporting(true);
+    setError(null);
+    try {
+      const res = await fetch(reportUrl, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'finalise', version: reportData.version, recordedOnly,
+          year: selectedYear, month: selectedMonth, clampNewJoiners, excludeExited }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.finalisedAt) throw new Error(result.error || 'Refresh and check payroll status.');
+      lastReport = undefined;
+      invalidatePayableDays();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Refresh and check payroll status.');
+    } finally { setExporting(false); }
+  }
+
   async function exportFreshReport(format: 'excel' | 'csv') {
-    if (!reportData || provisional || reportData.provisional || exporting || exportWarning) return;
+    if (!reportData || provisional || reportData.provisional || exporting || needsConsent || reportData.exportBlocked) return;
     setExporting(true);
     setError(null);
     try {
@@ -527,11 +566,9 @@ export default function PayableDaysReportPage() {
       if (!employees.length) throw new Error('No employees match the current export filters.');
       lastReport = { key: reportKey, data: freshReport };
       setReport(lastReport);
-      const affected = employees.filter((emp) => (emp.unmarkedAbsentDays ?? 0) > 0);
-      if (affected.length) {
-        const unresolvedDays = Number(affected.reduce((sum, emp) => sum + (emp.unmarkedAbsentDays ?? 0), 0).toFixed(2));
-        setExportWarning({ format, report: freshReport, employees, affectedIds: affected.map((emp) => emp.employeeId), unresolvedDays });
-        return;
+      if (freshReport.exportBlocked) throw new Error(freshReport.blocked);
+      if (!freshReport.finalisedAt && freshReport.version !== reportData.version) {
+        throw new Error('Payroll changed. Review the refreshed report before exporting.');
       }
       await downloadReport(format, freshReport, employees);
     } catch (err) {
@@ -541,36 +578,16 @@ export default function PayableDaysReportPage() {
     }
   }
 
-  async function confirmExport() {
-    if (!exportWarning || exporting) return;
-    const { format, report: confirmedReport, employees } = exportWarning;
-    setExportWarning(null);
-    setExporting(true);
-    try {
-      await downloadReport(format, confirmedReport, employees);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not export the payroll report.');
-    } finally {
-      setExporting(false);
-    }
-  }
-
   // Generate Year options
-  const years = [currentYear - 1, currentYear];
+  const years = Array.from({ length: currentYear - 1999 }, (_, i) => currentYear - i);
 
   return (
     <div className="space-y-6">
-      {exportWarning && <ConfirmDialog
-        title="This export includes unresolved absences"
-        message={`The ${exportWarning.report.monthLabel} export includes ${exportWarning.unresolvedDays} unresolved absence ${exportWarning.unresolvedDays === 1 ? 'day' : 'days'} across ${exportWarning.affectedIds.length} ${exportWarning.affectedIds.length === 1 ? 'employee' : 'employees'}. The sheet lists those dates as unresolved. Only recorded LWP is deducted.`}
-        cancelLabel="Review absences"
-        confirmLabel="Export anyway"
-        onCancel={() => {
-          const affected = exportWarning.affectedIds;
-          setExportWarning(null);
-          openUnmarkedReview(null, affected);
-        }}
-        onConfirm={() => void confirmExport()}
+      {reportData && confirmVersion === reportData.version && <ConfirmDialog
+        title={'Finalise ' + reportData.monthLabel + '?'}
+        message={`This permanently saves all ${reportData.employees.length} employees in the report, including rows hidden by filters or export exclusions. ${reportData.previous ? 'Later changes go into the next open payroll.' : 'This is the opening baseline. Earlier cycles will not be adjusted automatically.'} Review any F&F flags separately.`}
+        cancelLabel="Go back" confirmLabel="Finalise payroll"
+        onCancel={() => setConfirmVersion('')} onConfirm={() => void finalise()}
       />}
       <LeavePageHeader
         title="Monthly Payable-Days Export"
@@ -604,7 +621,7 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={() => void exportFreshReport('excel')}
-              disabled={provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={needsConsent || reportData?.exportBlocked || provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download formatted Excel sheet'}
             >
@@ -614,7 +631,7 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={() => void exportFreshReport('csv')}
-              disabled={provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={needsConsent || reportData?.exportBlocked || provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download CSV'}
             >
@@ -764,28 +781,56 @@ export default function PayableDaysReportPage() {
         </div>
       )}
 
+      {reportData && !provisional && (
+        <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <strong>{locked ? 'Finalised payroll' : 'Draft payroll'} · {reportData.monthLabel}</strong>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">{reportData.finalisedAt
+                ? 'Saved ' + new Date(reportData.finalisedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST. Downloads use this snapshot.'
+                : 'Downloading does not close payroll. Finalisation covers the full roster.'}</p>
+            </div>
+            {!locked && <button type="button" disabled={!!closeBlocked || exporting || !reportData.employees.length}
+              className="rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
+              onClick={() => setConfirmVersion(reportData.version)}>Finalise payroll</button>}
+          </div>
+          {!locked && <label className="flex items-center gap-2">
+            <input type="checkbox" checked={recordedOnly} onChange={e => setAcknowledged(e.target.checked ? reportData.version : '')} />
+            Proceed with recorded LWP only. Unmarked absences remain open for review.
+          </label>}
+          {!locked && closeBlocked && <p role="status">{closeBlocked}</p>}
+          {adjustmentRows.length > 0 && <details>
+            <summary className="cursor-pointer font-semibold">Previous payroll adjustments · {adjustmentRows.length} employees · {adjustmentRows.reduce((n,e) => n + e.priorDebits,0)} days deducted · {adjustmentRows.reduce((n,e) => n + e.priorCredits,0)} days credited</summary>
+            {adjustmentRows.map(e => <p key={e.employeeId}>{e.name} ({e.employeeCode}) — {adjustmentDetails(e)}</p>)}
+          </details>}
+          {reportData.settlement.map(a => <p key={a.employeeId + a.period} className="font-medium text-amber-700">
+            F&amp;F review required · {a.name} · {a.period.slice(0,7)} · {a.delta > 0 ? 'Deduct' : 'Credit'} {Math.abs(a.delta)}d · {a.dates.join(', ')}. Handle separately.
+          </p>)}
+        </section>
+      )}
+
       {/* Error / Attendance Blocked Banner */}
       {error && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-red-500/10 border-2 border-red-500/30 text-red-700 dark:text-red-300 rounded-2xl p-4 text-xs shadow-sm">
           <div className="flex items-start gap-3">
             <ShieldAlert size={20} className="shrink-0 text-red-500 mt-0.5" />
             <div className="space-y-1">
-              <strong className="block font-bold text-sm">Download Blocked: Biometric Attendance Missing</strong>
+              <strong className="block font-bold text-sm">{error.startsWith('Attendance is missing') ? 'Biometric attendance missing' : 'Payroll report'}</strong>
               <p className="leading-relaxed text-[var(--text-muted)]">{error}</p>
             </div>
           </div>
-          <Link
+          {error.startsWith('Attendance is missing') && <Link
             href="/"
             className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition-all shadow-sm"
           >
             <Upload size={14} />
             Upload Attendance File
-          </Link>
+          </Link>}
         </div>
       )}
 
       {/* Unmarked Absences Action Required Banner */}
-      {reportData && (visibleSummary.unmarked) > 0 && (
+      {reportData && !locked && (visibleSummary.unmarked) > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-amber-500/10 border-2 border-amber-500/30 text-amber-800 dark:text-amber-200 rounded-2xl p-4 text-xs shadow-sm">
           <div className="flex items-start gap-3">
             <AlertTriangle size={20} className="shrink-0 text-amber-500 mt-0.5" />
@@ -977,9 +1022,12 @@ export default function PayableDaysReportPage() {
                     onClick={() => handleSort('lwpDays')}
                   >
                     <div className="flex items-center justify-center gap-1.5">
-                      <span>Approved LWP</span>
+                      <span>Recorded LWP</span>
                       <ArrowUpDown size={12} />
                     </div>
+                  </th>
+                  <th className="py-3.5 px-4 text-center">
+                    Prior LWP / credit
                   </th>
                   <th className="py-3.5 px-4 text-center">
                     <span className="text-rose-600 dark:text-rose-400">Unmarked Absences</span>
@@ -998,7 +1046,7 @@ export default function PayableDaysReportPage() {
               <tbody className="divide-y divide-[var(--border)]">
                 {filteredEmployees.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-[var(--text-muted)]">
+                    <td colSpan={10} className="py-12 text-center text-[var(--text-muted)]">
                       No employees match the selected criteria.
                     </td>
                   </tr>
@@ -1073,6 +1121,9 @@ export default function PayableDaysReportPage() {
                         ) : (
                           <span className="text-[var(--text-muted)]">0</span>
                         )}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        {emp.adjustments.length ? <details><summary className="cursor-pointer">−{emp.priorDebits} / +{emp.priorCredits}</summary>{adjustmentDetails(emp)}</details> : '—'}
                       </td>
                       <td className="py-3 px-4 text-center">
                         {(emp.unmarkedAbsentDays ?? 0) > 0 ? (

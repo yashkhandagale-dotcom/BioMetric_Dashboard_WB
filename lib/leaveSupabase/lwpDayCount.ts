@@ -115,6 +115,7 @@ export async function getLwpDaysForEmployees(
   windowStart: string,
   windowEnd: string,
   joiningDates?: ReadonlyMap<string, string>,
+  sources?: Map<string, string[]>,
 ): Promise<{ countMap: Map<string, number>; error: string | null }> {
   const countMap = new Map<string, number>();
   for (const id of employeeIds) countMap.set(id, 0);
@@ -141,6 +142,12 @@ export async function getLwpDaysForEmployees(
       days = await countRequest(supabase, r, start, windowEnd);
     } catch (error) {
       return { countMap, error: error instanceof Error ? error.message : 'Could not verify leave without pay dates.' };
+    }
+    if (sources && days > 0) {
+      const first = r.start_date > start ? r.start_date : start;
+      const last = r.end_date < windowEnd ? r.end_date : windowEnd;
+      const span = first === last ? first : first + ' to ' + last;
+      sources.set(r.employee_id, [...(sources.get(r.employee_id) ?? []), span + ' (' + days + 'd)']);
     }
     const prev = countMap.get(r.employee_id) ?? 0;
     countMap.set(r.employee_id, Math.round((prev + days) * 100) / 100);

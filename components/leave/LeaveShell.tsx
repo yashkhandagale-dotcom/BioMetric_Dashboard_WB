@@ -1,5 +1,6 @@
 'use client';
 
+import PayrollPush from './PayrollPush';
 import { Suspense, use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link, { useLinkStatus } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -362,6 +363,7 @@ export default function LeaveShell({
 
       {menuOpen && (
         <div className={`absolute bottom-full mb-2 rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-1.5 shadow-2xl z-50 ${collapsed ? 'left-0 w-[190px]' : 'left-0 w-full min-w-[190px]'}`}>
+          <PayrollPush />
           <Link
             href="/leave/change-password"
             onClick={() => setMenuOpen(false)}
@@ -585,6 +587,7 @@ export default function LeaveShell({
                     <p className="truncate text-sm font-semibold text-[var(--text-primary)]">{employeeName}</p>
                     <p className="truncate text-[11px] text-[var(--text-muted)]">{ROLE_LABEL[role]}</p>
                   </div>
+                  <PayrollPush />
                   <Link
                     href="/leave/change-password"
                     onClick={() => setMenuOpen(false)}
