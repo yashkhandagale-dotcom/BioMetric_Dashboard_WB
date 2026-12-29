@@ -10,6 +10,17 @@ const am = { is_half_day: true, half_day_session: 'AM' };
 const pm = { is_half_day: true, half_day_session: 'PM' };
 const legacy = { is_half_day: true, half_day_session: null };
 
+test('leave-only HYD never blocks payroll, while missing Mumbai uploads still do', () => {
+  const period = { start: '2026-09-25', end: '2026-09-25' };
+  const hyd = { ...period, office: 'HYD' };
+  const mixed = [hyd, { ...period, office: 'MUM' }];
+  assert.deepEqual(getMissingPayrollAttendance([hyd], [], new Map()), []);
+  assert.deepEqual(getMissingPayrollAttendance(mixed, [], new Map()), ['MUM 2026-09-25']);
+  assert.deepEqual(getMissingPayrollAttendance(mixed, [
+    { office_code: 'MUM', date: period.start },
+  ], new Map()), []);
+});
+
 test('an approved half-day only covers its own session on a day without attendance', () => {
   assert.deepEqual(getUncoveredAbsence([]), { dayCount: 1 });
   assert.deepEqual(getUncoveredAbsence([am]), { dayCount: 0.5, uncoveredSession: 'PM' });

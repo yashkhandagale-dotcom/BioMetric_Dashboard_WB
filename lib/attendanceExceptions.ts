@@ -1,4 +1,5 @@
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from './adminAccount';
+import { requiresPayrollBiometrics } from './payrollAttendanceCoverage';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { durationToMinutes, isPunchlessWeekend, isPunchTimeValid } from './parseCSV';
 import { isAbsent, isPresent, isWeeklyOff, isMissedPunchOut } from './useDashboardData';
@@ -601,7 +602,9 @@ export async function getAttendanceExceptionsRange(
     throw new Error(firstError.message);
   }
 
-  const employeesList = (employees ?? []) as EmployeeRow[];
+  const employeesList = ((employees ?? []) as EmployeeRow[]).filter(
+    emp => !options?.payrollAbsenceCoverage || requiresPayrollBiometrics(emp.office),
+  );
   const holidayDatesByOffice = buildHolidayLookup(employeesList, years, customHolidays ?? []);
 
   // Group per-day lookups once, then walk each date in the range using
