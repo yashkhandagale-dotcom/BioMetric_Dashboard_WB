@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { adjustedDays, nextCycle, type Ledger, type SettlementReview } from '@/lib/payrollLedger';
 import { reviewLedger } from '@/lib/leaveSupabase/payrollClose';
-import { payrollPeriod, payrollToday } from '@/lib/payrollPeriod';
+import { mumbaiPayrollMonths, payrollPeriod, payrollToday } from '@/lib/payrollPeriod';
 import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
@@ -103,10 +103,25 @@ async function handleReport(req: NextRequest) {
 
   const db = createLeaveServiceClient();
   const conflict = (error: string) => NextResponse.json({ error }, { status: 409 });
+  // Each upload is grouped by calendar month. Ignore empty containers created before a failed import.
+  if (req.method === 'GET' && searchParams.get('periods') === 'true') {
+    const uploads = await db.from('uploaded_months')
+      .select('attendance_records!inner(office_code,date)')
+      .eq('attendance_records.office_code', 'MUM')
+      .lte('attendance_records.date', clock.today)
+      .limit(1, { referencedTable: 'attendance_records' });
+    if (uploads.error) return conflict('Could not load Mumbai biometric months.');
+    return NextResponse.json({ months: mumbaiPayrollMonths(uploads.data, clock) },
+      { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   const saved = await db.from('payroll_closes').select('snapshot').eq('period', monthStartISO).maybeSingle();
   const unavailable = saved.error?.code === 'PGRST205' || saved.error?.code === '42P01';
   if (saved.error && !unavailable) return conflict('Could not verify payroll history. Retry before exporting.');
   if (saved.data) return NextResponse.json(saved.data.snapshot);
+  const mumbai = await db.from('attendance_records').select('date').eq('office_code', 'MUM')
+    .gte('date', monthStartISO).lte('date', monthEndISO < clock.today ? monthEndISO : clock.today).limit(1);
+  if (mumbai.error) return conflict('Could not verify Mumbai biometric attendance.');
+  if (!mumbai.data.length) return conflict('Upload Mumbai biometric attendance for this month before generating payroll.');
   const latest = unavailable ? null : await db.from('payroll_closes').select('period,ledger')
     .order('period', { ascending: false }).limit(1).maybeSingle();
   if (latest?.error) return conflict('Could not verify previous payroll.');

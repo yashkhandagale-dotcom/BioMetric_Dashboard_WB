@@ -20,3 +20,18 @@ export function payrollPeriod(year: number, month: number, clock = payrollToday(
   const end = new Date(Date.UTC(year, month - 1, 24)).toISOString().slice(0, 10);
   return { provisional, end, attendanceEnd: provisional ? clock.yesterday : end } as const;
 }
+
+export function mumbaiPayrollMonths(
+  uploads: { attendance_records: { office_code: string; date: string }[] }[],
+  clock = payrollToday(),
+) {
+  const months = new Set<string>();
+  for (const upload of uploads) {
+    for (const record of upload.attendance_records) {
+      if (record.office_code !== 'MUM' || !/^\d{4}-\d{2}-\d{2}$/.test(record.date) || record.date > clock.today) continue;
+      const [year, month] = record.date.split('-').map(Number);
+      if (!payrollPeriod(year, month, clock).error) months.add(record.date.slice(0, 7));
+    }
+  }
+  return [...months].sort().reverse();
+}

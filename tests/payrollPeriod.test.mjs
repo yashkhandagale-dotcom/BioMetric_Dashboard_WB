@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { payrollPeriod, payrollToday } from '../lib/payrollPeriod.ts';
+import { mumbaiPayrollMonths, payrollPeriod, payrollToday } from '../lib/payrollPeriod.ts';
 
 const at = timestamp => payrollToday(new Date(timestamp));
 
@@ -31,4 +31,14 @@ test('invalid periods cannot roll into a different month', () => {
   const clock = at('2026-09-20T00:00:00Z');
   for (const month of [0, 13, 1.5, NaN]) assert.ok(payrollPeriod(2026, month, clock).error);
   assert.ok(payrollPeriod(2025.5, 1, clock).error);
+});
+
+test('only nonempty Mumbai uploads unlock shared payroll months, newest first', () => {
+  const clock = at('2026-09-20T00:00:00Z');
+  const upload = (date, office_code = 'MUM') => ({ attendance_records: [{ date, office_code }] });
+  assert.deepEqual(mumbaiPayrollMonths([
+    { attendance_records: [] }, upload('2026-08-10', 'HYD'), upload('2025-12-15'),
+    upload('2026-09-10'), upload('2026-09-11'), upload('2026-10-01'), upload('2027-01-10'),
+  ], clock), ['2026-09', '2025-12']);
+  assert.deepEqual(mumbaiPayrollMonths([upload('2026-01-05', 'HYD')], clock), []);
 });

@@ -188,9 +188,11 @@ export default function PayableDaysReportPage() {
       window.removeEventListener('focus', refresh);
     };
   }, []);
-  const { year: currentYear, month: currentMonth } = clock;
-  const [selectedYear, setSelectedYear] = useState(lastView?.selectedYear ?? currentYear);
-  const [selectedMonth, setSelectedMonth] = useState(lastView?.selectedMonth ?? currentMonth);
+  const [requestedMonth, setRequestedMonth] = useState(() => lastView
+    ? lastView.selectedYear + '-' + String(lastView.selectedMonth).padStart(2, '0') : '');
+  const [periods, setPeriods] = useState<string[] | null>(null);
+  const [periodError, setPeriodError] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [clampNewJoiners, setClampNewJoiners] = useState(lastView?.clampNewJoiners ?? true);
   const [excludeExited, setExcludeExited] = useState(lastView?.excludeExited ?? false);
 
@@ -201,12 +203,40 @@ export default function PayableDaysReportPage() {
   const [error, setError] = useState<string | null>(null);
   const [hasGenerated, setHasGenerated] = useState(lastView?.hasGenerated ?? false);
   const revision = useSyncExternalStore(subscribeToPayableDays, getPayableDaysRevision, () => 0);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadMonths() {
+      try {
+        const res = await fetch('/api/leave/admin/reports/payable-days?periods=true', {
+          signal: controller.signal, cache: 'no-store',
+        });
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data.months)) throw new Error();
+        if (!controller.signal.aborted) {
+          setPeriods(data.months);
+          setPeriodError(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setPeriods([]);
+          setPeriodError(true);
+        }
+      }
+    }
+    void loadMonths();
+    return () => controller.abort();
+  }, [revision, clock.today, retry]);
+  const activeMonth = periods?.includes(requestedMonth) ? requestedMonth : periods?.[0];
+  const selectedYear = activeMonth ? Number(activeMonth.slice(0, 4)) : clock.year;
+  const selectedMonth = activeMonth ? Number(activeMonth.slice(5)) : clock.month;
+  const years = [...new Set(periods?.map(key => Number(key.slice(0, 4))))];
+  const months = periods?.filter(key => key.startsWith(selectedYear + '-')) ?? [];
   const reportUrl = `/api/leave/admin/reports/payable-days?year=${selectedYear}&month=${selectedMonth}&clampNewJoiners=${clampNewJoiners}&excludeExited=${excludeExited}`;
   const provisional = payrollPeriod(selectedYear, selectedMonth, clock).provisional;
   const previewUrl = provisional ? reportUrl + '&allowUnreconciledPreview=true' : reportUrl;
   const reportKey = [revision, clock.today, previewUrl].join(':');
   const [report, setReport] = useState(() => lastReport);
-  const reportData = report?.key === reportKey ? report.data : null;
+  const reportData = activeMonth && report?.key === reportKey ? report.data : null;
   const [exportExclusions, setExportExclusions] = useState<string[]>([]);
   const [draftExclusions, setDraftExclusions] = useState<string[] | null>(null);
   const [exportSettingsError, setExportSettingsError] = useState<string | null>(null);
@@ -382,7 +412,7 @@ export default function PayableDaysReportPage() {
   }, [selectedYear, selectedMonth, clampNewJoiners, excludeExited, searchTerm, deptFilter, categoryFilter, sortField, sortAsc, hasGenerated]);
 
   useEffect(() => {
-    if (!hasGenerated) return;
+    if (!hasGenerated || !activeMonth) return;
     if (lastReport?.key === reportKey) {
       setReport(lastReport);
       setLoading(false);
@@ -412,7 +442,7 @@ export default function PayableDaysReportPage() {
 
     void loadReport();
     return () => controller.abort();
-  }, [hasGenerated, reportKey, previewUrl]);
+  }, [hasGenerated, reportKey, previewUrl, activeMonth]);
 
   function fetchReport() {
     if (hasGenerated) invalidatePayableDays();
@@ -578,8 +608,6 @@ export default function PayableDaysReportPage() {
     }
   }
 
-  // Generate Year options
-  const years = Array.from({ length: currentYear - 1999 }, (_, i) => currentYear - i);
 
   return (
     <div className="space-y-6">
@@ -596,6 +624,7 @@ export default function PayableDaysReportPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={!activeMonth}
               onClick={() => openUnmarkedReview()}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-bold transition-all shadow-xs"
               title="Review all unmarked absences, balances, and send reminders to employees"
@@ -690,15 +719,13 @@ export default function PayableDaysReportPage() {
               Select Month
             </label>
             <select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+              disabled={!activeMonth}
+              value={activeMonth ?? ''}
+              onChange={(e) => setRequestedMonth(e.target.value)}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             >
-              {MONTH_NAMES.map((name, idx) => (
-                <option key={name} value={idx + 1} disabled={selectedYear === currentYear && idx + 1 > currentMonth}>
-                  {name}
-                </option>
-              ))}
+              {!activeMonth && <option value="">—</option>}
+              {months.map(key => <option key={key} value={key}>{MONTH_NAMES[Number(key.slice(5)) - 1]}</option>)}
             </select>
           </div>
 
@@ -708,14 +735,15 @@ export default function PayableDaysReportPage() {
               Select Year
             </label>
             <select
-              value={selectedYear}
+              disabled={!activeMonth}
+              value={activeMonth ? selectedYear : ''}
               onChange={(e) => {
-                const year = Number(e.target.value);
-                setSelectedYear(year);
-                if (year === currentYear && selectedMonth > currentMonth) setSelectedMonth(currentMonth);
+                const choices = periods?.filter(key => key.startsWith(e.target.value + '-')) ?? [];
+                setRequestedMonth(choices.find(key => Number(key.slice(5)) === selectedMonth) ?? choices[0] ?? '');
               }}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             >
+              {!activeMonth && <option value="">—</option>}
               {years.map((y) => (
                 <option key={y} value={y}>
                   {y}
@@ -755,7 +783,7 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={fetchReport}
-              disabled={loading}
+              disabled={loading || !activeMonth}
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--accent-hover)] hover:opacity-95 text-white text-sm font-bold shadow-md shadow-[var(--accent)]/20 disabled:opacity-50 transition-all"
             >
               {loading ? (
@@ -774,7 +802,13 @@ export default function PayableDaysReportPage() {
         </div>
       </div>
 
-      {(provisional || reportData?.provisional) && (
+      {!activeMonth && <div role="status" className="rounded-xl border border-[var(--border)] p-4 text-sm">
+        {periodError ? 'Could not load Mumbai attendance months.' : periods === null
+          ? 'Loading Mumbai attendance months…'
+          : 'Upload Mumbai biometric attendance to enable Payable Days for both Mumbai and Hyderabad.'}
+        {periods !== null && <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Refresh months</button>}
+      </div>}
+      {activeMonth && (provisional || reportData?.provisional) && (
         <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
           <strong>Provisional report</strong> — Attendance is reviewed through yesterday.
           Excel and CSV exports open on the 25th at 00:00 IST, subject to attendance checks.
