@@ -1,3 +1,4 @@
+import { payrollPeriod, payrollToday } from '@/lib/payrollPeriod';
 import { reportPublicError } from '@/lib/serverErrors';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextRequest, NextResponse } from 'next/server';
@@ -42,6 +43,7 @@ async function handleReport(req: NextRequest) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
   }
 
+  const clock = payrollToday();
   let year: number;
   let month: number; // 1-12
   let clampNewJoiners = false; // default: full month (spec requirement)
@@ -59,9 +61,8 @@ async function handleReport(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
     }
   } else {
-    const now = new Date();
-    year = Number(searchParams.get('year') ?? now.getUTCFullYear());
-    month = Number(searchParams.get('month') ?? now.getUTCMonth() + 1);
+    year = Number(searchParams.get('year') ?? clock.year);
+    month = Number(searchParams.get('month') ?? clock.month);
     if (searchParams.has('clampNewJoiners')) {
       clampNewJoiners = searchParams.get('clampNewJoiners') === 'true';
     }
@@ -70,11 +71,11 @@ async function handleReport(req: NextRequest) {
     }
   }
 
-  if (isNaN(year) || year < 2000 || year > 2100) {
-    return NextResponse.json({ error: 'Valid year is required (e.g. 2026).' }, { status: 400 });
-  }
-  if (isNaN(month) || month < 1 || month > 12) {
-    return NextResponse.json({ error: 'Valid month is required (1 to 12).' }, { status: 400 });
+  const period = payrollPeriod(year, month, clock);
+  if (period.error) return NextResponse.json({ error: period.error }, { status: 400 });
+  const preview = searchParams.get('allowUnreconciledPreview') === 'true';
+  if (period.provisional && !preview) {
+    return NextResponse.json({ error: 'Provisional payroll. Exports open on the 25th at 00:00 IST.' }, { status: 409 });
   }
 
   // Universal Indian Payroll Standard: all months are computed on a fixed 30-day base
@@ -88,8 +89,7 @@ async function handleReport(req: NextRequest) {
   // LWP window: fixed [25th of month M-1, 24th of month M]
   const lwpStartDate = new Date(Date.UTC(year, month - 2, 25));
   const lwpWindowStart = lwpStartDate.toISOString().slice(0, 10);
-  const lwpEndDate = new Date(Date.UTC(year, month - 1, 24));
-  const lwpWindowEnd = lwpEndDate.toISOString().slice(0, 10);
+  const lwpWindowEnd = period.end;
 
   const supabase = await createLeaveClient();
 
@@ -186,7 +186,7 @@ async function handleReport(req: NextRequest) {
   const missingAttendance = getMissingPayrollAttendance(ranges, attendance.data, holidayLookup);
   const attendanceRecordsCount = attendance.data.length;
   const hasAttendance = missingAttendance.length === 0;
-  if (!hasAttendance && searchParams.get('allowUnreconciledPreview') !== 'true') {
+  if (!hasAttendance && !preview) {
     const examples = missingAttendance.slice(0, 5).join(', ');
     return NextResponse.json({
       error: `Attendance is missing for ${missingAttendance.length} office work date(s), including ${examples}. Upload the missing attendance before exporting.`,
@@ -228,7 +228,7 @@ async function handleReport(req: NextRequest) {
     const options = { includePendingRegularisations: true, payrollAbsenceCoverage: true };
     const priorIds = priorJoiners.filter(({ id }) => joiningDates.get(id)! <= previousWindowEnd).map(({ id }) => id);
     const [{ absentees }, previousLwp] = await Promise.all([
-      getAttendanceExceptionsRange(supabase, lwpWindowStart, lwpWindowEnd, options),
+      getAttendanceExceptionsRange(supabase, lwpWindowStart, period.attendanceEnd, options),
       priorIds.length ? getLwpDaysForEmployees(supabase, priorIds, previousWindowStart, previousWindowEnd, joiningDates) : null,
     ]);
     if (previousLwp?.error) throw new Error(previousLwp.error);
@@ -356,6 +356,7 @@ async function handleReport(req: NextRequest) {
     year,
     month,
     monthLabel: `${MONTH_NAMES[month - 1]} ${year}`,
+    provisional: period.provisional,
     hasAttendance,
     attendanceRecordsCount,
     standardBaseDays: STANDARD_MONTH_BASE,

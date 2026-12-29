@@ -1,5 +1,6 @@
 'use client';
 
+import { payrollPeriod, payrollToday } from '@/lib/payrollPeriod';
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { getPayableDaysRevision, subscribeToPayableDays, invalidatePayableDays } from '@/lib/payableDaysRevision';
 import Link from 'next/link';
@@ -105,6 +106,7 @@ interface ReportEmployee {
 }
 
 interface ReportData {
+  provisional: boolean;
   year: number;
   month: number;
   monthLabel: string;
@@ -159,10 +161,20 @@ let lastView: {
 let lastReport: { key: string; data: ReportData } | undefined;
 
 export default function PayableDaysReportPage() {
-  const now = new Date();
-  const currentYear = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth() + 1;
-
+  const [clock, setClock] = useState(() => payrollToday());
+  useEffect(() => {
+    const refresh = () => {
+      const next = payrollToday();
+      setClock(old => old.today === next.today ? old : next);
+    };
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+  const { year: currentYear, month: currentMonth } = clock;
   const [selectedYear, setSelectedYear] = useState(lastView?.selectedYear ?? currentYear);
   const [selectedMonth, setSelectedMonth] = useState(lastView?.selectedMonth ?? currentMonth);
   const [clampNewJoiners, setClampNewJoiners] = useState(lastView?.clampNewJoiners ?? true);
@@ -181,7 +193,9 @@ export default function PayableDaysReportPage() {
   const [hasGenerated, setHasGenerated] = useState(lastView?.hasGenerated ?? false);
   const revision = useSyncExternalStore(subscribeToPayableDays, getPayableDaysRevision, () => 0);
   const reportUrl = `/api/leave/admin/reports/payable-days?year=${selectedYear}&month=${selectedMonth}&clampNewJoiners=${clampNewJoiners}&excludeExited=${excludeExited}`;
-  const reportKey = `${revision}:${reportUrl}`;
+  const provisional = payrollPeriod(selectedYear, selectedMonth, clock).provisional;
+  const previewUrl = provisional ? reportUrl + '&allowUnreconciledPreview=true' : reportUrl;
+  const reportKey = [revision, clock.today, previewUrl].join(':');
   const [report, setReport] = useState(() => lastReport);
   const reportData = report?.key === reportKey ? report.data : null;
   const [exportExclusions, setExportExclusions] = useState<string[]>([]);
@@ -372,7 +386,7 @@ export default function PayableDaysReportPage() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(reportUrl, { signal: controller.signal, cache: 'no-store' });
+        const response = await fetch(previewUrl, { signal: controller.signal, cache: 'no-store' });
         const data = await response.json();
         if (controller.signal.aborted) return;
         if (!response.ok) throw new Error(data.error || `Failed to fetch report (${response.status})`);
@@ -389,7 +403,7 @@ export default function PayableDaysReportPage() {
 
     void loadReport();
     return () => controller.abort();
-  }, [hasGenerated, reportKey, reportUrl]);
+  }, [hasGenerated, reportKey, previewUrl]);
 
   function fetchReport() {
     if (hasGenerated) invalidatePayableDays();
@@ -500,12 +514,13 @@ export default function PayableDaysReportPage() {
   }
 
   async function exportFreshReport(format: 'excel' | 'csv') {
-    if (!reportData || exporting || exportWarning) return;
+    if (!reportData || provisional || reportData.provisional || exporting || exportWarning) return;
     setExporting(true);
     setError(null);
     try {
       const response = await fetch(reportUrl, { cache: 'no-store' });
       const data = await response.json();
+      if (data.provisional) throw new Error('Provisional reports cannot be exported.');
       if (!response.ok || data.hasAttendance === false) throw new Error(data.error || 'Attendance is required before exporting.');
       const freshReport: ReportData = data;
       const employees = filterEmployees(freshReport.employees.filter((emp) => !exportExclusions.includes(emp.employeeId)));
@@ -541,7 +556,7 @@ export default function PayableDaysReportPage() {
   }
 
   // Generate Year options
-  const years = [currentYear - 1, currentYear, currentYear + 1];
+  const years = [currentYear - 1, currentYear];
 
   return (
     <div className="space-y-6">
@@ -589,9 +604,9 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={() => void exportFreshReport('excel')}
-              disabled={exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-              title={reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download formatted Excel sheet'}
+              title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download formatted Excel sheet'}
             >
               <FileSpreadsheet size={15} />
               {exporting ? 'Refreshing…' : 'Export Excel'}
@@ -599,9 +614,9 @@ export default function PayableDaysReportPage() {
             <button
               type="button"
               onClick={() => void exportFreshReport('csv')}
-              disabled={exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
+              disabled={provisional || reportData?.provisional || exporting || !reportData || filteredEmployees.length === 0 || reportData.hasAttendance === false}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-              title={reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download CSV'}
+              title={provisional || reportData?.provisional ? 'Exports open on the 25th (IST)' : reportData?.hasAttendance === false ? 'Cannot download: Attendance coverage is incomplete' : 'Download CSV'}
             >
               <Download size={15} />
               {exporting ? 'Refreshing…' : 'Export CSV'}
@@ -663,7 +678,7 @@ export default function PayableDaysReportPage() {
               className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             >
               {MONTH_NAMES.map((name, idx) => (
-                <option key={name} value={idx + 1}>
+                <option key={name} value={idx + 1} disabled={selectedYear === currentYear && idx + 1 > currentMonth}>
                   {name}
                 </option>
               ))}
@@ -677,7 +692,11 @@ export default function PayableDaysReportPage() {
             </label>
             <select
               value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              onChange={(e) => {
+                const year = Number(e.target.value);
+                setSelectedYear(year);
+                if (year === currentYear && selectedMonth > currentMonth) setSelectedMonth(currentMonth);
+              }}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
             >
               {years.map((y) => (
@@ -737,6 +756,13 @@ export default function PayableDaysReportPage() {
           </div>
         </div>
       </div>
+
+      {(provisional || reportData?.provisional) && (
+        <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+          <strong>Provisional report</strong> — Attendance is reviewed through yesterday.
+          Excel and CSV exports open on the 25th at 00:00 IST, subject to attendance checks.
+        </div>
+      )}
 
       {/* Error / Attendance Blocked Banner */}
       {error && (
@@ -1163,10 +1189,10 @@ export default function PayableDaysReportPage() {
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="font-medium">From
-                        <input required type="date" value={bulkRange.from} max={bulkRange.to || undefined} onChange={(event) => setBulkRange({ ...bulkRange, from: event.target.value })} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
+                        <input required type="date" value={bulkRange.from} max={bulkRange.to || clock.today} onChange={(event) => setBulkRange({ ...bulkRange, from: event.target.value })} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
                       </label>
                       <label className="font-medium">To
-                        <input required type="date" value={bulkRange.to} min={bulkRange.from || undefined} onChange={(event) => setBulkRange({ ...bulkRange, to: event.target.value })} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
+                        <input required type="date" value={bulkRange.to} max={clock.today} min={bulkRange.from || undefined} onChange={(event) => setBulkRange({ ...bulkRange, to: event.target.value })} className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2" />
                       </label>
                     </div>
                     <label className="block font-medium">Reason

@@ -1,3 +1,4 @@
+import { payrollPeriod, payrollToday } from '@/lib/payrollPeriod';
 import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeaveClient } from '@/lib/leaveSupabase/server';
@@ -59,19 +60,15 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = req.nextUrl;
     const employeeId = searchParams.get('employeeId');
-    const now = new Date();
-    const year = parseInt(searchParams.get('year') ?? String(now.getUTCFullYear()), 10);
-    const month = parseInt(searchParams.get('month') ?? String(now.getUTCMonth() + 1), 10);
+    const clock = payrollToday();
+    const year = Number(searchParams.get('year') ?? clock.year);
+    const month = Number(searchParams.get('month') ?? clock.month);
+    const period = payrollPeriod(year, month, clock);
+    if (period.error) return NextResponse.json({ error: period.error }, { status: 400 });
 
-    if (isNaN(year) || isNaN(month) || month < 1 || month > 12) {
-      return NextResponse.json({ error: 'Valid year and month (1-12) are required' }, { status: 400 });
-    }
-
-    // Leave cycle window: 25th of month M-1 to 24th of month M
     const lwpStartDate = new Date(Date.UTC(year, month - 2, 25));
     const lwpWindowStart = lwpStartDate.toISOString().slice(0, 10);
-    const lwpEndDate = new Date(Date.UTC(year, month - 1, 24));
-    const lwpWindowEnd = lwpEndDate.toISOString().slice(0, 10);
+    const lwpWindowEnd = period.attendanceEnd;
 
     const supabase = await createLeaveClient();
 
@@ -262,14 +259,13 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const { year, month, employeeId, remindAll, excludedEmployeeIds, includedEmployeeIds } = body;
 
-    if (!year || !month) {
-      return NextResponse.json({ error: 'year and month are required' }, { status: 400 });
-    }
+    const clock = payrollToday();
+    const period = payrollPeriod(year, month, clock);
+    if (period.error) return NextResponse.json({ error: period.error }, { status: 400 });
 
     const lwpStartDate = new Date(Date.UTC(year, month - 2, 25));
     const lwpWindowStart = lwpStartDate.toISOString().slice(0, 10);
-    const lwpEndDate = new Date(Date.UTC(year, month - 1, 24));
-    const lwpWindowEnd = lwpEndDate.toISOString().slice(0, 10);
+    const lwpWindowEnd = period.attendanceEnd;
     const monthLabel = `${MONTH_NAMES[month - 1]} ${year}`;
 
     const supabase = await createLeaveClient();

@@ -1,3 +1,4 @@
+import { payrollToday } from '@/lib/payrollPeriod';
 import { ADMINISTRATIVE_EMPLOYEE_CODE } from '@/lib/adminAccount';
 import { NextResponse } from 'next/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
@@ -25,6 +26,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Select an employee, enter a valid From and To date, and provide a reason.' }, { status: 400 });
   }
 
+  if (to > payrollToday().today) {
+    return NextResponse.json({ error: 'Future attendance cannot be regularised.' }, { status: 400 });
+  }
   const db = createLeaveServiceClient();
   const { data: employee, error: employeeError } = await db.from('employees').select('office')
     .eq('id', employeeId).neq('employee_code', ADMINISTRATIVE_EMPLOYEE_CODE).eq('is_deleted', false).maybeSingle();
