@@ -109,7 +109,9 @@ async function loadHistory(supabase: LeaveClient, employee: CurrentEmployee) {
       decision: (r.approval_steps ?? []).filter((step) => step.status === 'approved' || step.status === 'rejected')
         .sort((a, b) => (b.acted_on ?? '').localeCompare(a.acted_on ?? '')).map((step) => ({
           status: step.status, at: step.acted_on ?? r.updated_at, by: step.approver?.full_name ?? null,
-          reason: step.status === 'rejected' ? step.comment : r.lwp_override_reason ?? (r.leave_types?.code === 'LWP' ? r.reason : null),
+          reason: step.status === 'rejected'
+            ? step.comment
+            : (step.comment || r.lwp_override_reason || (r.leave_types?.code === 'LWP' ? r.reason : null)),
         }))[0],
     }));
 

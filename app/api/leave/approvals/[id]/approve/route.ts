@@ -142,7 +142,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       after(() => notifyLeaveEvent(db, {
         type: 'approved', source: 'manager_approval', requestId: id, employeeId: request.employee_id,
         decidedById: actingEmployee.id, leaveTypeCode: 'PL', startDate: request.start_date, endDate: request.end_date,
-        reservedAdvancePl: true,
+        reservedAdvancePl: true, approvalNote: typeof managerNote === 'string' ? managerNote.trim() : null,
       }));
       return NextResponse.json({ policy_notes: ['Dates approved. Paid Planned Leave will be confirmed at rollover.'], reserved_advance_pl: true });
     }

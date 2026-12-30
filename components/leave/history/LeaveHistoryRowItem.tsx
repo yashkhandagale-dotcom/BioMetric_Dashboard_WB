@@ -156,7 +156,11 @@ export default function LeaveHistoryRowItem({
           {r.decision && (
             <div className="text-xs text-[var(--text-muted)]">
               {statusLabel(r.decision.status)}{r.decision.by ? ` by ${r.decision.by}` : ''} · {new Date(r.decision.at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}
-              {r.decision.reason && <p>{r.decision.reason}</p>}
+              {r.decision.reason && (
+                <p className="mt-0.5 text-[var(--text-primary)]">
+                  <span className="text-[var(--text-muted)]">Note:</span> {r.decision.reason}
+                </p>
+              )}
             </div>
           )}
           {r.status === 'approved' && r.advancePlState && (

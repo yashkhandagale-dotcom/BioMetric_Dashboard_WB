@@ -63,6 +63,7 @@ export interface LeaveEvent {
   leaveTypeCode?: 'SL' | 'CL' | 'PL' | 'LWP';
   isHalfDay?: boolean;
   rejectionComment?: string;
+  approvalNote?: string | null;
   startDate?: string;
   endDate?: string;
   violationNote?: string | null;
@@ -244,8 +245,15 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
   // stays defensive rather than assuming.
   for (const id of recipientIds) {
     const isEmp = id === employee.id;
-    const employeeReason = event.type === 'corrected' ? event.correctionReason : isLwp ? event.lwpReason : null;
-    const reasonNote = isEmp && employeeReason ? ` Reason: ${employeeReason}` : '';
+    const employeeReason = event.type === 'corrected'
+      ? event.correctionReason
+      : isLwp
+        ? (event.lwpReason || event.approvalNote)
+        : event.type === 'approved'
+          ? event.approvalNote
+          : null;
+    const reasonLabel = event.type === 'approved' && !isLwp ? 'Note' : 'Reason';
+    const reasonNote = isEmp && employeeReason ? ` ${reasonLabel}: ${employeeReason}` : '';
     let body = `${employee.full_name}'s leave${range ? ` for ${range}` : ''} was ${verb}${attribution}${lwpNote}.${reasonNote}`;
     if (isEmp && event.reservedAdvancePl) {
       body += ' The dates are approved. Paid Planned Leave will be confirmed when the annual carry-forward posts on March 25.';

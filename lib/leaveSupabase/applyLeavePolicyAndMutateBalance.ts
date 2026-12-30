@@ -717,6 +717,7 @@ async function approveExistingRequest(
     startDate: persisted.start_date,
     endDate: persisted.end_date,
     decidedById: actingEmployeeId,
+    approvalNote: approvalComment ?? null,
     lwpReason: persisted.lwp_override_reason ?? (persistedType?.code === 'LWP' ? persisted.reason : null),
   });
 
