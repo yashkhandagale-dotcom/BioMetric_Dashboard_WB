@@ -28,6 +28,7 @@ type ChatMessage = {
   kind?: 'rule' | 'personal' | 'fallback';
   period?: string;
   link?: { label: string; href: string };
+  suggestions?: string[];
   timestamp?: string;
   isError?: boolean;
   retryQuestion?: string;
@@ -38,6 +39,8 @@ const STARTERS = [
   'Show my leave balance',
   'Check my submitted requests',
   'What is Unmarked Leave?',
+  'What is the carry-forward / year-end rule?',
+  'How do I apply for leave or WFH?',
 ];
 
 const MAX_QUESTION_LENGTH = 500;
@@ -68,6 +71,7 @@ export default function EmployeeHelpChat() {
   const [pending, setPending] = useState(false);
   const [attendanceMonth, setAttendanceMonth] = useState(currentMonthKey());
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
+  const [showTopics, setShowTopics] = useState(false);
   const [viewportStyle, setViewportStyle] = useState<{ height: number; top: number } | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -221,6 +225,7 @@ export default function EmployeeHelpChat() {
       return;
     }
     setValidationError(null);
+    setShowTopics(false);
     setInput('');
     shouldForceScrollRef.current = true;
     setMessages((current) => [
@@ -254,6 +259,7 @@ export default function EmployeeHelpChat() {
           kind: data.kind,
           period: data.period,
           link: data.link,
+          suggestions: Array.isArray(data.suggestions) ? data.suggestions : undefined,
           timestamp: formatMessageTime(),
         },
       ]);
@@ -340,15 +346,40 @@ export default function EmployeeHelpChat() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Close help chat"
-                title="Close help chat (Esc)"
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--text-muted)] transition-colors duration-150 hover:border-[var(--border)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] motion-reduce:transition-none ${FOCUS_RING}`}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                {messages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTopics(false);
+                      setValidationError(null);
+                      setMessages([
+                        {
+                          id: 'welcome',
+                          role: 'assistant',
+                          text: 'Hi! I can help explain attendance and leave rules, check your own balances and requests, and point you to the right place in the app.',
+                          kind: 'rule',
+                          timestamp: formatMessageTime(),
+                        },
+                      ]);
+                    }}
+                    aria-label="Start new chat"
+                    title="Start new chat"
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--text-muted)] transition-colors duration-150 hover:border-[var(--border)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] motion-reduce:transition-none ${FOCUS_RING}`}
+                  >
+                    <RotateCcw size={16} aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="Close help chat"
+                  title="Close help chat (Esc)"
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-transparent text-[var(--text-muted)] transition-colors duration-150 hover:border-[var(--border)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] motion-reduce:transition-none ${FOCUS_RING}`}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </header>
 
@@ -438,6 +469,22 @@ export default function EmployeeHelpChat() {
                           </div>
                         )}
                       </div>
+
+                      {!isUser && !isError && (message.suggestions?.length || message.kind === 'fallback') && (
+                        <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Suggested follow-up questions">
+                          {(message.suggestions?.length ? message.suggestions : STARTERS).map((prompt) => (
+                            <button
+                              key={`${message.id}-${prompt}`}
+                              type="button"
+                              disabled={pending}
+                              onClick={() => void ask(prompt)}
+                              className={`min-h-[36px] rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1.5 text-left text-[11px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-card)] transition-colors duration-150 hover:border-[var(--accent)]/50 hover:bg-[var(--accent-subtle)] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none ${FOCUS_RING}`}
+                            >
+                              {prompt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {message.timestamp && (
                         <span className="px-1 text-[10px] font-medium tabular-nums text-[var(--text-muted)]">
@@ -530,8 +577,47 @@ export default function EmployeeHelpChat() {
           <form
             onSubmit={submit}
             noValidate
-            className="shrink-0 border-t border-[var(--border)] bg-[var(--bg-card)] px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3"
+            className="shrink-0 border-t border-[var(--border)] bg-[var(--bg-card)] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3"
           >
+            {messages.length > 1 && (
+              <div className="mb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTopics((v) => !v)}
+                    aria-expanded={showTopics}
+                    className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors duration-150 motion-reduce:transition-none ${FOCUS_RING} ${
+                      showTopics
+                        ? 'border-[var(--accent)]/50 bg-[var(--accent-subtle)] text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent)]/40 hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Sparkles size={12} aria-hidden="true" />
+                    {showTopics ? 'Hide quick questions' : 'Ask another topic'}
+                  </button>
+                </div>
+                {showTopics && (
+                  <div
+                    role="group"
+                    aria-label="Quick questions"
+                    className="mt-2 flex flex-wrap gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-2"
+                  >
+                    {STARTERS.map((starter) => (
+                      <button
+                        key={`topic-${starter}`}
+                        type="button"
+                        disabled={pending}
+                        onClick={() => void ask(starter)}
+                        className={`min-h-[36px] rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1 text-left text-[11px] font-medium text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent)]/50 hover:bg-[var(--accent-subtle)] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none ${FOCUS_RING}`}
+                      >
+                        {starter}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div
               className={`flex items-end gap-2 rounded-2xl border bg-[var(--bg-surface)] p-1.5 pl-3 transition-all duration-150 motion-reduce:transition-none ${
                 validationError

@@ -5,7 +5,24 @@ import { getEmployeeAttendanceKPIs } from '@/lib/leaveSupabase/getEmployeeAttend
 import { monthBounds } from '@/lib/leaveCalendar';
 import { getIndiaLeaveFY, formatFYLabel } from '@/lib/leaveSupabase/fyHelpers';
 
-type Intent = 'attendance_formula' | 'attendance_data' | 'balance' | 'no_balance_apply' | 'year_end' | 'requests' | 'unmarked' | 'apply' | 'fallback';
+type Intent = 'attendance_formula' | 'attendance_data' | 'balance' | 'no_balance_apply' | 'year_end' | 'requests' | 'unmarked' | 'apply' | 'help_menu' | 'fallback';
+
+const DEFAULT_SUGGESTIONS = [
+  'How are my attendance numbers calculated?',
+  'Show my leave balance',
+  'Check my submitted requests',
+  'What is Unmarked Leave?',
+  'What is the carry-forward / year-end rule?',
+  'How do I apply for leave or WFH?',
+];
+
+const ATTENDANCE_FORMULA_SUGGESTIONS = [
+  'How is attendance rate calculated?',
+  'What counts as a late arrival?',
+  'What counts as an early exit?',
+  'Difference between actual and effective hours?',
+  'How is productivity lost calculated?',
+];
 
 function normalize(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -13,16 +30,20 @@ function normalize(value: string) {
 
 function classify(question: string): Intent {
   const q = normalize(question);
-  const formulaWords = /(how|what).{0,45}(calculat|formula|mean)|calculated|calculation|formula|what (is|are) .*(late|early|attendance|average|hour|productivity)/.test(q);
-  if ((/attendance|late|early|average|avg|hour|productivity/.test(q)) && (formulaWords || /why.{0,35}(late|early)/.test(q))) return 'attendance_formula';
-  if (/(no|without|zero|not enough|insufficient|dont have|don t have|do not have).{0,30}(balance|sl|cl|pl)|balance.{0,30}(apply|leave|request)/.test(q) && /apply|submit|request|can i/.test(q)) return 'no_balance_apply';
+  if (/^(hi|hello|hey|good morning|good afternoon|good evening|help|menu|options|topics)$/.test(q) ||
+      /(how (do i |to |can i )?ask|another question|what (else )?can (you|i) ask|what can you do|show (me )?(options|topics|examples|help))/.test(q)) {
+    return 'help_menu';
+  }
+  const formulaWords = /(how|what).{0,45}(calculat|formula|mean)|\bcalculated\b|\bcalculation\b|\bformula\b|\bcounts as\b|\bcounted as\b|\bdefinition\b|\bdefine\b|what (is|are) .*\b(late|early|attendance|average|avg|hour|hours|productivity)\b|difference between .*\b(actual|effective)\b/.test(q);
+  if ((/\b(attendance|late|early|average|avg|hour|hours|productivity|actual|effective)\b/.test(q)) && (formulaWords || /\bwhy\b.{0,35}\b(late|early)\b/.test(q))) return 'attendance_formula';
+  if (/(no|without|zero|not enough|insufficient|dont have|don t have|do not have).{0,30}\b(balance|sl|cl|pl)\b|\bbalance\b.{0,30}\b(apply|leave|request)\b/.test(q) && /\b(apply|submit|request|can i)\b/.test(q)) return 'no_balance_apply';
   if (/unmarked|missed punch|attendance issue|attendance exception/.test(q)) return 'unmarked';
   if (/carry.?forward|encash|lapse|lapsed|year.?end|year end/.test(q)) return 'year_end';
-  if (/balance|sl\b|sick leave|casual leave|planned leave|pl\b|\bcl\b/.test(q)) return 'balance';
-  if (/(apply|submit|correct|cancel|reapply)/.test(q) && !/(check|status|history|show|track)/.test(q)) return 'apply';
-  if (/request|requests|leave history|applied leave|applied wfh|wfh status/.test(q)) return 'requests';
-  if (/wfh|work from home/.test(q)) return 'apply';
-  if (/attendance|late|early|hours|present|absent|productivity/.test(q)) return 'attendance_data';
+  if (/\b(balance|sl|cl|pl)\b|sick leave|casual leave|planned leave/.test(q)) return 'balance';
+  if (/\b(apply|submit|correct|cancel|reapply)\b/.test(q) && !/\b(check|status|history|show|track)\b/.test(q)) return 'apply';
+  if (/\b(request|requests)\b|leave history|applied leave|applied wfh|wfh status/.test(q)) return 'requests';
+  if (/\bwfh\b|work from home/.test(q)) return 'apply';
+  if (/\b(attendance|late|early|hours|present|absent|productivity)\b/.test(q)) return 'attendance_data';
   return 'fallback';
 }
 
@@ -44,15 +65,41 @@ function monthForQuestion(question: string, fallbackMonth: string): string {
   return fallbackMonth;
 }
 
-function formulaAnswer(question: string) {
+function formulaAnswer(question: string): { answer: string; suggestions?: string[] } {
   const q = normalize(question);
-  if (/attendance rate/.test(q)) return 'Attendance rate is present-day equivalents divided by scheduled working days, multiplied by 100. Half-days count as 0.5 present day. Approved leave is shown separately and is not removed from the scheduled-day denominator.';
-  if (/early/.test(q)) return 'An early exit is counted when your recorded out-time is earlier than your office’s configured shift end time.';
-  if (/late/.test(q)) return 'A late arrival is counted when your recorded in-time is later than your office’s configured shift start time. The exact threshold follows your office’s configured shift.';
-  if (/productivity/.test(q)) return 'Productivity lost is the shift-time shortfall across present days, compared with your office’s configured shift duration.';
-  if (/actual/.test(q)) return 'Actual hours use the raw punch duration, including lunch.';
-  if (/effective|average|avg|hours/.test(q)) return 'Average effective hours use valid present-day work durations, with the standard lunch deduction applied. Days without a valid duration are excluded from the average.';
-  return 'Attendance figures use the app’s configured shift and attendance rules. Ask about a specific metric—attendance rate, late arrival, early exit, average hours, or productivity lost—and I’ll explain it.';
+  if (/\battendance rate\b/.test(q)) {
+    return { answer: 'Attendance rate is present-day equivalents divided by scheduled working days, multiplied by 100. Half-days count as 0.5 present day. Approved leave is shown separately and is not removed from the scheduled-day denominator.' };
+  }
+  if (/\bearly\b/.test(q)) {
+    return { answer: 'An early exit is counted when your recorded out-time is earlier than your office’s configured shift end time.' };
+  }
+  if (/\blate\b/.test(q)) {
+    return { answer: 'A late arrival is counted when your recorded in-time is later than your office’s configured shift start time. The exact threshold follows your office’s configured shift.' };
+  }
+  if (/\bproductivity\b/.test(q)) {
+    return { answer: 'Productivity lost is the shift-time shortfall across present days, compared with your office’s configured shift duration.' };
+  }
+  const mentionsActual = /\bactual\b/.test(q);
+  const mentionsEffective = /\beffective\b|\baverage\b|\bavg\b/.test(q);
+  if (mentionsActual && mentionsEffective) {
+    return { answer: 'Actual hours use your raw punch duration (lunch included). Effective hours subtract the standard lunch break to show net work hours. Days without a valid duration are excluded from averages.' };
+  }
+  if (mentionsActual) {
+    return { answer: 'Actual hours use the raw punch duration, including lunch.' };
+  }
+  if (mentionsEffective || /\bhours?\b/.test(q)) {
+    return { answer: 'Average effective hours use valid present-day work durations, with the standard lunch deduction applied. Days without a valid duration are excluded from the average.' };
+  }
+  return {
+    answer:
+      'Here’s how your attendance numbers are calculated:\n' +
+      '• Attendance Rate: Present-day equivalents (half-day = 0.5) ÷ scheduled working days × 100.\n' +
+      '• Late Arrival / Early Exit: In-time later than shift start, or out-time earlier than shift end (per your office shift config).\n' +
+      '• Actual vs. Effective Hours: Actual is raw punch time (with lunch); Effective deducts the standard lunch break.\n' +
+      '• Productivity Lost: Total shift-time shortfall across present days vs. your configured shift duration.\n\n' +
+      'Tap a topic below for more detail on any metric.',
+    suggestions: ATTENDANCE_FORMULA_SUGGESTIONS,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -71,8 +118,16 @@ export async function POST(req: NextRequest) {
   }
 
   const intent = classify(question);
+  if (intent === 'help_menu') {
+    return NextResponse.json({
+      answer: 'Just type a question below anytime, or tap any of these quick topics to ask:',
+      kind: 'rule',
+      suggestions: DEFAULT_SUGGESTIONS,
+    });
+  }
   if (intent === 'attendance_formula') {
-    return NextResponse.json({ answer: formulaAnswer(question), kind: 'rule' });
+    const result = formulaAnswer(question);
+    return NextResponse.json({ answer: result.answer, kind: 'rule', suggestions: result.suggestions });
   }
   if (intent === 'unmarked') {
     return NextResponse.json({
@@ -172,7 +227,8 @@ export async function POST(req: NextRequest) {
     });
   }
   return NextResponse.json({
-    answer: 'I can help with attendance calculations and issues, your leave balance and requests, carry-forward/encashment/lapse rules, and applying for leave or WFH. Try asking one of those.',
+    answer: 'I didn’t quite match that question. You can tap any topic below or type a question about attendance, leave balances, requests, policies, or WFH.',
     kind: 'fallback',
+    suggestions: DEFAULT_SUGGESTIONS,
   });
 }
