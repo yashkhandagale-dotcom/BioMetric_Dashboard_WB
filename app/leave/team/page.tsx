@@ -22,6 +22,10 @@ type HistoryRow = {
   source: string;
   is_lwp_override: boolean;
   applied_on: string;
+  updated_at: string;
+  lwp_override_reason: string | null;
+  reason: string | null;
+  approval_steps: { status: string; acted_on: string | null; comment: string | null; approver: { full_name: string } | null }[];
   employees: { id: string; full_name: string; employee_code: string; department: string; office: string } | null;
   leave_types: { code: string; display_name: string } | null;
 };
@@ -121,7 +125,8 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
             .select(
               `
               id, start_date, end_date, is_half_day, half_day_session, total_days,
-              status, source, is_lwp_override, applied_on,
+              status, source, is_lwp_override, applied_on, updated_at, lwp_override_reason, reason,
+              approval_steps ( status, acted_on, comment, approver:employees!approval_steps_approver_id_fkey ( full_name ) ),
               employees!leave_requests_employee_id_fkey ( id, full_name, employee_code, department, office ),
               leave_types ( code, display_name )
             `
@@ -165,6 +170,18 @@ export default async function LeaveTeamHome({ searchParams }: { searchParams: Pr
       isLwpOverride: r.is_lwp_override,
       appliedOn: r.applied_on,
       recordedBy: r.source === 'hr_manual' ? 'HR (manual entry)' : 'Employee self-service',
+      decision: (r.approval_steps ?? [])
+        .filter((step) => step.status === 'approved' || step.status === 'rejected')
+        .sort((a, b) => (b.acted_on ?? '').localeCompare(a.acted_on ?? ''))
+        .map((step) => ({
+          status: step.status,
+          at: step.acted_on ?? r.updated_at,
+          by: (Array.isArray(step.approver) ? step.approver[0] : step.approver)?.full_name ?? null,
+          reason:
+            step.status === 'rejected'
+              ? step.comment
+              : (step.comment || r.lwp_override_reason || (r.leave_types?.code === 'LWP' ? r.reason : null)),
+        }))[0],
     }));
 
   const pendingRegularisations = pendingRegularisationsResult.count ?? 0;

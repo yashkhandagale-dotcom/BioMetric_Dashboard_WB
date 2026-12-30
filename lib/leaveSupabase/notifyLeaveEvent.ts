@@ -219,7 +219,8 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
   recipientIds.add(employee.id);
   if (approverId) recipientIds.add(approverId);
   if (employee.reporting_lead_id) recipientIds.add(employee.reporting_lead_id);
-  for (const hr of hrEmployees ?? []) recipientIds.add(hr.id);
+  const hrIds = new Set((hrEmployees ?? []).map((hr) => hr.id));
+  for (const hrId of hrIds) recipientIds.add(hrId);
 
   if (isWideBroadcast && employee.department) {
     // "Whole team" = every other employee/lead in the same department
@@ -245,6 +246,7 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
   // stays defensive rather than assuming.
   for (const id of recipientIds) {
     const isEmp = id === employee.id;
+    const isEmpOrHr = isEmp || hrIds.has(id);
     const employeeReason = event.type === 'corrected'
       ? event.correctionReason
       : isLwp
@@ -253,7 +255,7 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
           ? event.approvalNote
           : null;
     const reasonLabel = event.type === 'approved' && !isLwp ? 'Note' : 'Reason';
-    const reasonNote = isEmp && employeeReason ? ` ${reasonLabel}: ${employeeReason}` : '';
+    const reasonNote = isEmpOrHr && employeeReason ? ` ${reasonLabel}: ${employeeReason}` : '';
     let body = `${employee.full_name}'s leave${range ? ` for ${range}` : ''} was ${verb}${attribution}${lwpNote}.${reasonNote}`;
     if (isEmp && event.reservedAdvancePl) {
       body += ' The dates are approved. Paid Planned Leave will be confirmed when the annual carry-forward posts on March 25.';

@@ -47,6 +47,9 @@ type HistoryRow = {
   applied_on: string;
   corrected_by: string | null;
   correction_reason: string | null;
+  lwp_override_reason: string | null;
+  reason: string | null;
+  approval_steps: { status: string; acted_on: string | null; comment: string | null; approver: { full_name: string } | null }[];
   employees: { id: string; full_name: string; employee_code: string; department: string; office: string } | null;
   leave_types: { code: string; display_name: string } | null;
   corrector: { full_name: string } | null;
@@ -111,7 +114,8 @@ export async function GET(req: NextRequest) {
         .select(
           `
           id, start_date, end_date, is_half_day, half_day_session, total_days,
-          status, source, is_lwp_override, applied_on, updated_at, corrected_by, correction_reason, mixed_leave_group_id, advance_pl_state,
+          status, source, is_lwp_override, applied_on, updated_at, corrected_by, correction_reason, lwp_override_reason, reason, mixed_leave_group_id, advance_pl_state,
+          approval_steps ( status, acted_on, comment, approver:employees!approval_steps_approver_id_fkey ( full_name ) ),
           employees!leave_requests_employee_id_fkey ( id, full_name, employee_code, department, office ),
           leave_types ( code, display_name ),
           corrector:employees!leave_requests_corrected_by_fkey ( full_name )
@@ -170,6 +174,18 @@ export async function GET(req: NextRequest) {
         recordedBy: r.source === 'hr_manual' ? 'HR (manual entry)' : 'Employee self-service',
         correctedByName: (Array.isArray(r.corrector) ? r.corrector[0] : r.corrector)?.full_name ?? null,
         correctionReason: r.correction_reason,
+        decision: (r.approval_steps ?? [])
+          .filter((step) => step.status === 'approved' || step.status === 'rejected')
+          .sort((a, b) => (b.acted_on ?? '').localeCompare(a.acted_on ?? ''))
+          .map((step) => ({
+            status: step.status,
+            at: step.acted_on ?? r.updated_at,
+            by: (Array.isArray(step.approver) ? step.approver[0] : step.approver)?.full_name ?? null,
+            reason:
+              step.status === 'rejected'
+                ? step.comment
+                : (step.comment || r.lwp_override_reason || (r.leave_types?.code === 'LWP' ? r.reason : null)),
+          }))[0],
       }));
 
     return NextResponse.json({ requests });
