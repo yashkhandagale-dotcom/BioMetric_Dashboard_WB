@@ -31,6 +31,7 @@ import LeaveThemeSync from './LeaveThemeSync';
 import NotificationBell from './NotificationBell';
 import ApplyLeaveDrawer from './ApplyLeaveDrawer';
 import WfhApplyDrawer from './WfhApplyDrawer';
+import EmployeeHelpChat from './EmployeeHelpChat';
 import type { ApplySubmitResult, ApplyLeaveInitialValues } from './ApplyLeaveForm';
 import type { WfhSubmitResult, WfhApplyInitialValues } from './WfhApplyForm';
 
@@ -649,6 +650,7 @@ export default function LeaveShell({
       {applyWfhOpen && (
         <WfhApplyDrawer onClose={closeApplyWfh} onSuccess={handleApplyWfhSuccess} initialValues={applyWfhPrefill} />
       )}
+      {role === 'employee' && <EmployeeHelpChat />}
     </div>
   );
 }

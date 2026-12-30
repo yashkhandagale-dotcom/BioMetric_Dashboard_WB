@@ -14,6 +14,13 @@ export default function PersonalAttendanceReport() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Shared with the employee help panel so personal attendance answers
+    // use the same month the employee selected in this report.
+    window.localStorage.setItem('leave-assistant-attendance-month', monthKey);
+    window.dispatchEvent(new CustomEvent('leave:attendance-month', { detail: { month: monthKey } }));
+  }, [monthKey]);
+
+  useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
