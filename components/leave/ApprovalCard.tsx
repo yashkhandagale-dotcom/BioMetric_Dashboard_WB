@@ -51,15 +51,16 @@ export default function ApprovalCard({
 }) {
 
   const [rejecting, setRejecting] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [editing, setEditing] = useState(false);
   const requestDates = formatOrdinalDateRange(request.startDate, request.endDate, request.isHalfDay, request.totalDays);
   const session = request.isHalfDay && request.halfDaySession ? ` · ${request.halfDaySession}` : '';
   const [convertingToLwp, setConvertingToLwp] = useState(false);
   const [splittingLwp, setSplittingLwp] = useState(false);
   const [lwpReason, setLwpReason] = useState('');
-  const [confirmingApprove, setConfirmingApprove] = useState(false);
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [comment, setComment] = useState('');
+  const [approvalNote, setApprovalNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reminderSent, setReminderSent] = useState(false);
@@ -112,7 +113,10 @@ export default function ApprovalCard({
   }
 
   async function handleApprove(convertToLwp = false, mixedLeave?: MixedLeaveSelection) {
-    setConfirmingApprove(false);
+    if (!convertToLwp && !mixedLeave && !approvalNote.trim()) {
+      setError('An approval note is required.');
+      return;
+    }
     setLoading(true);
     setError(null);
 
@@ -122,8 +126,18 @@ export default function ApprovalCard({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ requestVersion: request.requestVersion, mixedLeave, ...(convertToLwp
-            ? { convertToLwpReason: lwpReason.trim() } : { alternateLeaveTypeCode: mixedLeave ? undefined : alternateLeaveType || undefined }) }),
+          body: JSON.stringify({
+            requestVersion: request.requestVersion,
+            mixedLeave,
+            ...(convertToLwp
+              ? { convertToLwpReason: lwpReason.trim() }
+              : mixedLeave
+                ? {}
+                : {
+                    alternateLeaveTypeCode: alternateLeaveType || undefined,
+                    managerNote: approvalNote.trim(),
+                  }),
+          }),
         }
       );
 
@@ -290,6 +304,55 @@ export default function ApprovalCard({
             </button>
           </div>
         </form>
+      ) : approving ? (
+        <form
+          className="mt-auto pt-3.5 space-y-3 border-t border-emerald-500/30"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (approvalNote.trim()) void handleApprove();
+          }}
+        >
+          <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+            {isAdvance
+              ? 'Approving dates in advance. Paid balance is confirmed after rollover.'
+              : alternate
+                ? `Approving using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}.`
+                : `Approving ${request.employeeName}'s ${request.leaveTypeLabel} request for ${requestDates}${session}.`}
+          </p>
+          <label className="block space-y-1.5">
+            <span className={FIELD_LABEL_CLASS}>Approval Note (Required)</span>
+            <textarea
+              required
+              maxLength={1000}
+              value={approvalNote}
+              onChange={(e) => setApprovalNote(e.target.value)}
+              rows={2}
+              placeholder="Add an approval note for the employee (required)…"
+              className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl px-3 py-2 text-sm text-[var(--text-primary)] outline-none transition-shadow focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+            />
+          </label>
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={loading || !approvalNote.trim()}
+              className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-xl transition-all shadow-sm"
+            >
+              {loading ? 'Approving…' : isAdvance ? 'Confirm Approve Dates' : 'Confirm Approve'}
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setApproving(false);
+                setApprovalNote('');
+                setError(null);
+              }}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] text-xs font-medium px-3 py-2"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       ) : rejecting ? (
         <div className="mt-auto pt-3.5 space-y-3 border-t border-[var(--border-subtle)]">
           <textarea
@@ -451,7 +514,10 @@ export default function ApprovalCard({
             {(canApprove || canApproveAsHrSuperAdmin) && request.leaveTypeCode !== 'LWP' && (
                 <button
                   type="button"
-                  onClick={() => setConfirmingApprove(true)}
+                  onClick={() => {
+                    setError(null);
+                    setApproving(true);
+                  }}
                   disabled={loading || (shortfall > 0 && (isAdvance || !alternate))}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold py-2.5 rounded-xl transition-all shadow-sm"
                 >
@@ -510,21 +576,6 @@ export default function ApprovalCard({
       )}
 
       {/* Confirmation Dialogs */}
-      {confirmingApprove && (
-        <ConfirmDialog
-          title={isAdvance ? 'Approve these dates in advance?' : 'Approve this leave request?'}
-          items={isAdvance ? undefined : request.paidBalances.map(({ label, remaining }) =>
-            `${label} · ${remaining === null ? 'Balance unavailable' : `${formatDays.format(remaining)} days available`}`
-          )}
-          message={isAdvance ? 'The dates will be approved now. The paid balance is confirmed after rollover.' :
-            alternate ? `Approve using ${paidDaysAvailable} day(s) of ${request.leaveTypeLabel} and up to ${shortfall} day(s) of ${alternate.label}?` : `Approve ${request.employeeName}'s ${request.leaveTypeLabel} request for ${requestDates}${session}?`}
-          confirmLabel="Yes, approve"
-          cancelLabel="Cancel"
-          onConfirm={() => handleApprove()}
-          onCancel={() => setConfirmingApprove(false)}
-        />
-      )}
-
       {confirmingReject && (
         <ConfirmDialog
           title="Reject this leave request?"

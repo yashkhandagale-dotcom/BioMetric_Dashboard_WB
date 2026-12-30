@@ -91,6 +91,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         overrideTotalDays !== undefined || overrideIsHalfDay !== undefined || overrideHalfDaySession) {
       return NextResponse.json({ error: 'Approve as LWP without changing the request dates or selecting a paid balance.' }, { status: 400 });
     }
+  } else if (mixedLeave === undefined) {
+    if (typeof managerNote !== 'string' || !managerNote.trim() || managerNote.trim().length > 1000) {
+      return NextResponse.json({ error: 'An approval note is required to approve a leave request.' }, { status: 400 });
+    }
   }
 
   const requestedType = Array.isArray(request.leave_types) ? request.leave_types[0] : request.leave_types;

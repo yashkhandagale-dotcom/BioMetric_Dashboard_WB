@@ -82,6 +82,8 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
   const [panelStyle, setPanelStyle] = useState<PanelStyle>({});
   const [tab, setTab] = useState<'unread' | 'all'>('unread');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [quickApproveTarget, setQuickApproveTarget] = useState<string | null>(null);
+  const [quickApproveNote, setQuickApproveNote] = useState('');
   const [approvalError, setApprovalError] = useState<{ notificationId: string; message: string } | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -229,12 +231,21 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
     );
   }
 
-  // Handle Quick Approve
+  // Handle Quick Approve (requires compulsory approval note)
   async function handleQuickApprove(requestId: string, notificationId: string) {
+    const note = quickApproveNote.trim();
+    if (!note) {
+      setApprovalError({ notificationId, message: 'Enter an approval note before confirming.' });
+      return;
+    }
     setApprovalError(null);
     setActionInProgress(requestId);
     try {
-      const res = await fetch(`/api/leave/approvals/${requestId}/approve`, { method: 'POST' });
+      const res = await fetch(`/api/leave/approvals/${requestId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ managerNote: note }),
+      });
       if (!res.ok) {
         const result = await res.json().catch(() => null);
         setApprovalError({ notificationId, message: result?.error || 'Could not approve this request. Open Review to check the details.' });
@@ -242,6 +253,8 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
       }
       invalidatePayableDays();
       ackOne(notificationId);
+      setQuickApproveTarget(null);
+      setQuickApproveNote('');
       setItems(items => items.map(item => item.leave_request_id === requestId && item.can_quick_approve
         ? { ...item, can_review: false, can_quick_approve: false }
         : item));
@@ -424,13 +437,17 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                               <ExternalLink size={12} />
                               Review
                             </button>
-                            {n.can_quick_approve && (
+                            {n.can_quick_approve && quickApproveTarget !== n.id && (
                               <button
                                 type="button"
-                                onClick={() => handleQuickApprove(n.leave_request_id!, n.id)}
+                                onClick={() => {
+                                  setApprovalError(null);
+                                  setQuickApproveTarget(n.id);
+                                  setQuickApproveNote('');
+                                }}
                                 disabled={actionInProgress !== null}
                                 className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-xl shadow-sm transition-all disabled:opacity-50"
-                                title="Quick Approve"
+                                title="Approve with note"
                               >
                                 <ThumbsUp size={12} />
                                 Approve
@@ -440,7 +457,7 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                         ) : null}
 
                         {/* Ack single button */}
-                        {!n.is_read && (
+                        {!n.is_read && quickApproveTarget !== n.id && (
                           <button
                             type="button"
                             onClick={() => ackOne(n.id)}
@@ -452,6 +469,48 @@ export default function NotificationBell({ collapsed }: { collapsed: boolean }) 
                           </button>
                         )}
                       </div>
+                      {isManagerApprovalAction && n.can_quick_approve && quickApproveTarget === n.id && (
+                        <form
+                          className="mt-2 space-y-2 rounded-xl border border-emerald-500/30 bg-[var(--bg-surface)] p-2.5"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleQuickApprove(n.leave_request_id!, n.id);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            required
+                            maxLength={1000}
+                            value={quickApproveNote}
+                            onChange={(e) => setQuickApproveNote(e.target.value)}
+                            placeholder="Approval note (required)…"
+                            aria-label="Approval note"
+                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="submit"
+                              disabled={actionInProgress !== null || !quickApproveNote.trim()}
+                              className="inline-flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg disabled:opacity-50"
+                            >
+                              <ThumbsUp size={11} />
+                              {actionInProgress === n.leave_request_id ? 'Approving…' : 'Confirm Approve'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionInProgress !== null}
+                              onClick={() => {
+                                setQuickApproveTarget(null);
+                                setQuickApproveNote('');
+                                setApprovalError(null);
+                              }}
+                              className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] px-2 py-1"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
                       {approvalError?.notificationId === n.id && (
                         <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{approvalError.message}</p>
                       )}
