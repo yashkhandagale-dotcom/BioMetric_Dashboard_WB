@@ -28,7 +28,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'Only a manager, lead, or HR can approve leave requests' }, { status: 403 });
   }
 
-  const { data: request } = await sessionClient
+  const service = createLeaveServiceClient();
+  const { data: request } = await service
     .from('leave_requests')
     .select('id, employee_id, start_date, end_date, total_days, updated_at, leave_types(code), employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id, role, date_of_joining, probation_months, employment_status, date_of_exit, notice_period_days)')
     .eq('id', id)
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'You cannot approve your own leave request.' }, { status: 400 });
   }
   const requestEmployee = Array.isArray(request.employees) ? request.employees[0] : request.employees;
-  const { approverId } = await getEffectiveApproverId(sessionClient, {
+  const { approverId } = await getEffectiveApproverId(service, {
     department: requestEmployee?.department ?? null,
     reporting_lead_id: requestEmployee?.reporting_lead_id ?? null,
   });
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const isHr = actingEmployee.role === 'hr_super_admin';
   let isManaged = false;
   if (!isEffectiveApprover && !isHr) {
-    const { employeeIds: managedIds } = await getManagedEmployeeIds(sessionClient, actingEmployee.id);
+    const { employeeIds: managedIds } = await getManagedEmployeeIds(service, actingEmployee.id);
     isManaged = managedIds.includes(request.employee_id);
   }
 

@@ -239,10 +239,13 @@ export async function getEffectiveApproverId(
   if (employeeRow.department) {
     const { data } = await supabase
       .from('department_managers')
-      .select('manager_id')
+      .select('manager_id, manager:employees!department_managers_manager_id_fkey(employment_status, is_deleted)')
       .eq('department', employeeRow.department)
       .maybeSingle();
-    if (data?.manager_id) return { approverId: data.manager_id, via: 'manager' };
+    const mgr = Array.isArray(data?.manager) ? data.manager[0] : data?.manager;
+    if (data?.manager_id && !mgr?.is_deleted && mgr?.employment_status !== 'exited') {
+      return { approverId: data.manager_id, via: 'manager' };
+    }
   }
   if (employeeRow.reporting_lead_id) {
     return { approverId: employeeRow.reporting_lead_id, via: 'lead' };

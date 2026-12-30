@@ -153,8 +153,23 @@ export async function notifyLeaveEvent(service: SupabaseClient, event: LeaveEven
       department: employee.department,
       reporting_lead_id: employee.reporting_lead_id,
     });
-    for (const id of new Set([approverId, employee.reporting_lead_id])) {
-      if (!id || id === employee.id) continue;
+    const recipients = new Set<string>();
+    if (approverId && approverId !== employee.id) recipients.add(approverId);
+    if (employee.reporting_lead_id && employee.reporting_lead_id !== employee.id) {
+      recipients.add(employee.reporting_lead_id);
+    }
+    if (recipients.size === 0) {
+      const { data: hrAdmins } = await service
+        .from('employees')
+        .select('id')
+        .eq('role', 'hr_super_admin')
+        .eq('is_deleted', false)
+        .neq('employment_status', 'exited');
+      for (const hr of hrAdmins ?? []) {
+        if (hr.id !== employee.id) recipients.add(hr.id);
+      }
+    }
+    for (const id of recipients) {
       const flag = event.violationNote ? ` — policy flag: ${event.violationNote}` : '';
       rows.push({
         recipient_employee_id: id,

@@ -38,7 +38,18 @@ const STATUSES = [
 ];
 
 type PersonOption = { id: string; full_name: string; employee_code: string };
-type DepartmentOption = { department: string; managerId: string | null; managerName: string | null };
+type DepartmentOption = {
+  department: string;
+  managerId: string | null;
+  managerName: string | null;
+  leadId?: string | null;
+  leadName?: string | null;
+  leadMixed?: boolean;
+};
+
+const LEADS_MANAGE_VALUE = '__LEADS_MANAGE__';
+const HR_HANDLE_VALUE = '__HR_HANDLE__';
+const MANAGER_HANDLE_VALUE = '__MANAGER_HANDLE__';
 
 export default function AdjustBalanceButton({
   employeeId,
@@ -83,6 +94,9 @@ export default function AdjustBalanceButton({
   const [leadId, setLeadId] = useState(currentLeadId ?? '');
   const [managerId, setManagerId] = useState(currentManagerId ?? '');
   const [managedDepartments, setManagedDepartments] = useState<string[]>(currentManagedDepartments ?? []);
+  const [exitHandover, setExitHandover] = useState<Record<string, string>>({});
+  const [exitLeadChoice, setExitLeadChoice] = useState('');
+  const [leadReports, setLeadReports] = useState<PersonOption[]>([]);
   const [leads, setLeads] = useState<PersonOption[]>([]);
   const [managers, setManagers] = useState<PersonOption[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
@@ -101,6 +115,8 @@ export default function AdjustBalanceButton({
       setLeadId(currentLeadId ?? '');
       setManagerId(currentManagerId ?? '');
       setManagedDepartments(currentManagedDepartments ?? []);
+      setExitHandover({});
+      setExitLeadChoice('');
       setError(null);
       setSuccess(null);
     }
@@ -112,11 +128,15 @@ export default function AdjustBalanceButton({
 
     async function loadData() {
       try {
-        const [leadRes, mgrRes, deptRes] = await Promise.all([
+        const requests: Promise<Response>[] = [
           fetch('/api/leave/employees?role=lead'),
           fetch('/api/leave/employees?role=manager'),
           fetch('/api/leave/departments'),
-        ]);
+        ];
+        if (currentRole === 'lead' || role === 'lead') {
+          requests.push(fetch(`/api/leave/employees?reporting_lead_id=${encodeURIComponent(employeeId)}`));
+        }
+        const [leadRes, mgrRes, deptRes, reportsRes] = await Promise.all(requests);
 
         if (cancelled) return;
 
@@ -131,6 +151,10 @@ export default function AdjustBalanceButton({
         if (deptRes.ok) {
           const d = await deptRes.json().catch(() => ({}));
           if (!cancelled) setDepartments(d.departments ?? []);
+        }
+        if (reportsRes && reportsRes.ok) {
+          const d = await reportsRes.json().catch(() => ({}));
+          if (!cancelled) setLeadReports((d.employees ?? []).filter((e: PersonOption) => e.id !== employeeId));
         }
       } catch {
         // Dropdown stays empty gracefully
@@ -196,6 +220,13 @@ export default function AdjustBalanceButton({
     }
   }
 
+  const ownedDeptsForExit =
+    departments.length > 0
+      ? departments.filter((d) => d.managerId === employeeId).map((d) => d.department)
+      : currentRole === 'manager'
+        ? currentManagedDepartments ?? []
+        : [];
+
   async function handleDetailsSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -222,11 +253,44 @@ export default function AdjustBalanceButton({
       }
       payload.notice_period_days = days;
     }
+    if (status === 'exited' && ownedDeptsForExit.length > 0) {
+      const handoverMap: Record<string, { mode: 'manager' | 'leads' | 'hr_super_admin'; manager_id?: string }> = {};
+      for (const deptName of ownedDeptsForExit) {
+        const choice = exitHandover[deptName];
+        if (!choice) {
+          setError(`Choose who will manage "${deptName}" now (Manager, Lead, or HR Super Admin).`);
+          return;
+        }
+        if (choice === HR_HANDLE_VALUE) {
+          handoverMap[deptName] = { mode: 'hr_super_admin' };
+        } else if (choice === LEADS_MANAGE_VALUE) {
+          handoverMap[deptName] = { mode: 'leads' };
+        } else {
+          handoverMap[deptName] = { mode: 'manager', manager_id: choice };
+        }
+      }
+      payload.exit_department_handover = handoverMap;
+    }
+    if (status === 'exited' && leadReports.length > 0) {
+      if (!exitLeadChoice) {
+        setError('Choose who will handle this lead’s direct reports (another Lead, Department Manager, or HR Super Admin).');
+        return;
+      }
+      if (exitLeadChoice === HR_HANDLE_VALUE) {
+        payload.exit_lead_handover = { mode: 'hr_super_admin' };
+      } else if (exitLeadChoice === MANAGER_HANDLE_VALUE) {
+        payload.exit_lead_handover = { mode: 'manager' };
+      } else {
+        payload.exit_lead_handover = { mode: 'lead', lead_id: exitLeadChoice };
+      }
+    }
     if (role === 'employee') {
       payload.reporting_lead_id = leadId || null;
     } else if (role === 'manager') {
       payload.reporting_manager_id = managerId || null;
-      payload.managed_departments = managedDepartments;
+      if (status !== 'exited') {
+        payload.managed_departments = managedDepartments;
+      }
     }
 
     setSaving(true);
@@ -439,8 +503,106 @@ export default function AdjustBalanceButton({
                 </div>
               )}
 
+              {/* Exit Team Handover (when exiting a manager who owns departments) */}
+              {status === 'exited' && ownedDeptsForExit.length > 0 && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 space-y-3">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Team Handover Required
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                        {employeeName} manages {ownedDeptsForExit.length} team{ownedDeptsForExit.length === 1 ? '' : 's'}. Assign a new manager, let existing lead(s) manage, or let HR Super Admin handle it.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="space-y-2.5">
+                    {ownedDeptsForExit.map((deptName) => {
+                      const deptInfo = departments.find((d) => d.department === deptName);
+                      const hasLead = Boolean(deptInfo?.leadId || deptInfo?.leadMixed);
+                      const leadHint = deptInfo?.leadMixed
+                        ? 'Multiple leads assigned'
+                        : deptInfo?.leadName
+                          ? `Lead: ${deptInfo.leadName}`
+                          : 'No lead assigned';
+                      const leadOptionLabel = deptInfo?.leadName
+                        ? `Let Lead (${deptInfo.leadName}) manage`
+                        : 'Let existing Leads manage';
+                      return (
+                        <div key={deptName} className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--text-primary)]">{deptName}</span>
+                            <span className="text-[10px] font-medium text-[var(--text-muted)]">{leadHint}</span>
+                          </div>
+                          <select
+                            value={exitHandover[deptName] ?? ''}
+                            onChange={(e) =>
+                              setExitHandover((prev) => ({ ...prev, [deptName]: e.target.value }))
+                            }
+                            aria-label={`New manager for ${deptName}`}
+                            className="w-full bg-[var(--bg-card)] border border-[var(--border)] rounded-lg px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30 focus:border-[var(--accent)]"
+                          >
+                            <option value="">— Choose Manager, Lead, or HR Super Admin —</option>
+                            {managers
+                              .filter((m) => m.id !== employeeId)
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  Assign Manager: {m.full_name} ({m.employee_code})
+                                </option>
+                              ))}
+                            {hasLead && <option value={LEADS_MANAGE_VALUE}>{leadOptionLabel}</option>}
+                            <option value={HR_HANDLE_VALUE}>HR Super Admin will handle</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Exit Lead Handover (when exiting a lead who has direct reports) */}
+              {status === 'exited' && leadReports.length > 0 && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 space-y-3">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Lead Team Handover Required
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                        {leadReports.length} employee{leadReports.length === 1 ? '' : 's'} currently report to {employeeName}. Choose who will handle them now:
+                      </p>
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 space-y-1.5">
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">
+                      {leadReports.slice(0, 4).map((e) => e.full_name).join(', ')}
+                      {leadReports.length > 4 ? ` +${leadReports.length - 4} more` : ''}
+                    </p>
+                    <select
+                      value={exitLeadChoice}
+                      onChange={(e) => setExitLeadChoice(e.target.value)}
+                      aria-label="Handover for direct reports"
+                      className="w-full bg-[var(--bg-card)] border border-[var(--border)] rounded-lg px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30 focus:border-[var(--accent)]"
+                    >
+                      <option value="">— Choose Lead, Manager, or HR Super Admin —</option>
+                      {leads
+                        .filter((l) => l.id !== employeeId)
+                        .map((l) => (
+                          <option key={l.id} value={l.id}>
+                            Assign Lead: {l.full_name} ({l.employee_code})
+                          </option>
+                        ))}
+                      <option value={MANAGER_HANDLE_VALUE}>Let Department Manager handle</option>
+                      <option value={HR_HANDLE_VALUE}>HR Super Admin will handle</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
               {/* Manager fields */}
-              {role === 'manager' && (
+              {role === 'manager' && status !== 'exited' && (
                 <div className="space-y-3 pt-1">
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">

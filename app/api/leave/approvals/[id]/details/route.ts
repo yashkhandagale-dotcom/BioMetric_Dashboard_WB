@@ -4,20 +4,20 @@ import { getFYStartYear } from '@/lib/leaveSupabase/fyHelpers';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getEmployeeBalanceBreakdown } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
-import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
+import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getLeaveOverlapWarning } from '@/lib/leaveSupabase/leaveOverlap';
 import { getMixedLeaveDates, getMixedLeaveFY } from '@/lib/leaveSupabase/mixedLeave';
 import { getAdvancePlBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const [employee, session, { id }] = await Promise.all([getCurrentEmployee(), createLeaveClient(), params]);
+  const [employee, { id }] = await Promise.all([getCurrentEmployee(), params]);
   if (!employee) return NextResponse.json({ error: 'Sign in to review this request.' }, { status: 401 });
   const isHr = employee.role === 'hr_super_admin';
   if (!isHr && employee.role !== 'manager' && employee.role !== 'lead') {
     return NextResponse.json({ error: 'You do not have access to approvals.' }, { status: 403 });
   }
 
-  const db = isHr ? createLeaveServiceClient() : session;
+  const db = createLeaveServiceClient();
   const query = db.from('leave_requests')
     .select('employee_id, start_date, end_date, updated_at, is_half_day, half_day_session, total_days, reason, is_lwp_override, lwp_override_reason, leave_types(code, display_name), employees!leave_requests_employee_id_fkey!inner(reporting_lead_id)')
     .eq('id', id)
@@ -25,7 +25,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (employee.role === 'lead') {
     query.eq('employees.reporting_lead_id', employee.id);
   } else if (employee.role === 'manager') {
-    const { employeeIds, error } = await getManagedEmployeeIds(session, employee.id);
+    const { employeeIds, error } = await getManagedEmployeeIds(db, employee.id);
     if (error) return NextResponse.json({ error: 'Could not load your team.' }, { status: 500 });
     if (employeeIds.length === 0) return NextResponse.json({ error: 'Request unavailable.' }, { status: 404 });
     query.in('employee_id', employeeIds);

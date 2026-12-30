@@ -1,6 +1,6 @@
 import { reportPublicError } from '@/lib/serverErrors';
 import { NextRequest, NextResponse } from 'next/server';
-import { createLeaveClient } from '@/lib/leaveSupabase/server';
+import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { applyLeavePolicyAndMutateBalance } from '@/lib/leaveSupabase/applyLeavePolicyAndMutateBalance';
 import { getEffectiveApproverId, getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
 
@@ -30,7 +30,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'A comment is required to reject a leave request' }, { status: 400 });
   }
 
-  const { data: request } = await sessionClient
+  const service = createLeaveServiceClient();
+  const { data: request } = await service
     .from('leave_requests')
     .select('id, employee_id, updated_at, employees!leave_requests_employee_id_fkey!inner(department, reporting_lead_id)')
     .eq('id', id)
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'Leave request not found' }, { status: 404 });
   }
   const requestEmployee = Array.isArray(request.employees) ? request.employees[0] : request.employees;
-  const { approverId } = await getEffectiveApproverId(sessionClient, {
+  const { approverId } = await getEffectiveApproverId(service, {
     department: requestEmployee?.department ?? null,
     reporting_lead_id: requestEmployee?.reporting_lead_id ?? null,
   });
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const isHr = actingEmployee.role === 'hr_super_admin';
   let isManaged = false;
   if (!isEffectiveApprover && !isHr) {
-    const { employeeIds: managedIds } = await getManagedEmployeeIds(sessionClient, actingEmployee.id);
+    const { employeeIds: managedIds } = await getManagedEmployeeIds(service, actingEmployee.id);
     isManaged = managedIds.includes(request.employee_id);
   }
 

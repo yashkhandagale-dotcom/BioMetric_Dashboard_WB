@@ -310,6 +310,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     department,
     reporting_lead_id,
     reporting_manager_id,
+    exit_department_handover,
+    exit_lead_handover,
     managed_departments, // string[] — only meaningful when role (new or existing) === 'manager'
   } = body;
 
@@ -418,7 +420,91 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     update.reporting_manager_id = null;
   }
 
-  if (Object.keys(update).length === 1 && managed_departments === undefined) {
+  const isExiting = employment_status === 'exited';
+  const exitService = isExiting ? createLeaveServiceClient() : null;
+
+  const handoverEntries: { department: string; managerId: string | null; clearDeptLeads: boolean }[] = [];
+  if (isExiting && exit_department_handover && typeof exit_department_handover === 'object' && !Array.isArray(exit_department_handover)) {
+    const targetIds = new Set<string>();
+    for (const [deptName, rawChoice] of Object.entries(exit_department_handover as Record<string, unknown>)) {
+      if (!deptName.trim()) continue;
+      if (rawChoice === null || rawChoice === '') {
+        handoverEntries.push({ department: deptName, managerId: null, clearDeptLeads: false });
+      } else if (typeof rawChoice === 'string') {
+        if (rawChoice === id) {
+          return NextResponse.json({ error: 'Cannot hand over a team to the exiting employee.' }, { status: 400 });
+        }
+        targetIds.add(rawChoice);
+        handoverEntries.push({ department: deptName, managerId: rawChoice, clearDeptLeads: false });
+      } else if (typeof rawChoice === 'object' && rawChoice !== null) {
+        const choice = rawChoice as { mode?: string; manager_id?: unknown };
+        if (choice.mode === 'hr_super_admin') {
+          handoverEntries.push({ department: deptName, managerId: null, clearDeptLeads: true });
+        } else if (choice.mode === 'leads') {
+          handoverEntries.push({ department: deptName, managerId: null, clearDeptLeads: false });
+        } else if (choice.mode === 'manager' && typeof choice.manager_id === 'string' && choice.manager_id) {
+          if (choice.manager_id === id) {
+            return NextResponse.json({ error: 'Cannot hand over a team to the exiting employee.' }, { status: 400 });
+          }
+          targetIds.add(choice.manager_id);
+          handoverEntries.push({ department: deptName, managerId: choice.manager_id, clearDeptLeads: false });
+        } else {
+          return NextResponse.json({ error: `Invalid handover choice for ${deptName}.` }, { status: 400 });
+        }
+      } else {
+        return NextResponse.json({ error: `Invalid handover manager for ${deptName}.` }, { status: 400 });
+      }
+    }
+    if (targetIds.size > 0 && exitService) {
+      const { data: validTargets, error: targetErr } = await exitService
+        .from('employees')
+        .select('id, role, employment_status, is_deleted')
+        .in('id', Array.from(targetIds));
+      if (targetErr) {
+        return NextResponse.json({ error: reportPublicError(targetErr, 'app/api/leave/employees/[id]/profile') }, { status: 400 });
+      }
+      const validSet = new Set(
+        (validTargets ?? [])
+          .filter((t) => t.role === 'manager' && !t.is_deleted && t.employment_status !== 'exited')
+          .map((t) => t.id)
+      );
+      for (const targetId of targetIds) {
+        if (!validSet.has(targetId)) {
+          return NextResponse.json({ error: 'Selected handover manager must be an active manager.' }, { status: 400 });
+        }
+      }
+    }
+  }
+
+  let leadHandoverTarget: string | null | undefined = undefined;
+  if (isExiting && exit_lead_handover && typeof exit_lead_handover === 'object' && !Array.isArray(exit_lead_handover)) {
+    const lh = exit_lead_handover as { mode?: string; lead_id?: unknown };
+    if (lh.mode === 'lead') {
+      if (typeof lh.lead_id !== 'string' || !lh.lead_id || lh.lead_id === id) {
+        return NextResponse.json({ error: 'Select another active lead for handover.' }, { status: 400 });
+      }
+      if (exitService) {
+        const { data: validLead, error: leadErr } = await exitService
+          .from('employees')
+          .select('id, role, employment_status, is_deleted')
+          .eq('id', lh.lead_id)
+          .maybeSingle();
+        if (leadErr) {
+          return NextResponse.json({ error: reportPublicError(leadErr, 'app/api/leave/employees/[id]/profile') }, { status: 400 });
+        }
+        if (!validLead || validLead.role !== 'lead' || validLead.is_deleted || validLead.employment_status === 'exited') {
+          return NextResponse.json({ error: 'Selected handover lead must be an active lead.' }, { status: 400 });
+        }
+      }
+      leadHandoverTarget = lh.lead_id;
+    } else if (lh.mode === 'manager' || lh.mode === 'hr_super_admin') {
+      leadHandoverTarget = null;
+    } else {
+      return NextResponse.json({ error: 'Invalid lead handover option.' }, { status: 400 });
+    }
+  }
+
+  if (Object.keys(update).length === 1 && managed_departments === undefined && handoverEntries.length === 0 && leadHandoverTarget === undefined) {
     return NextResponse.json({ error: 'Nothing to update.' }, { status: 400 });
   }
 
@@ -443,7 +529,44 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // app/leave/admin/page.tsx) — there's nothing to update per-employee.
   // Uses the service client since this can touch departments the current
   // session's row-level scope didn't create.
-  if (resolvedRole === 'manager' && Array.isArray(managed_departments)) {
+  if (isExiting && exitService) {
+    const nowIso = new Date().toISOString();
+    if (handoverEntries.length > 0) {
+      const { error: handoverErr } = await exitService.from('department_managers').upsert(
+        handoverEntries.map((entry) => ({
+          department: entry.department,
+          manager_id: entry.managerId,
+          updated_at: nowIso,
+        })),
+        { onConflict: 'department' }
+      );
+      if (handoverErr) {
+        reportPublicError(handoverErr, 'apply exit department handover');
+        return NextResponse.json({ error: 'Status saved, but team handover failed. Please check Organization.' }, { status: 207 });
+      }
+      const deptsToClearLeads = handoverEntries.filter((e) => e.clearDeptLeads).map((e) => e.department);
+      if (deptsToClearLeads.length > 0) {
+        await exitService
+          .from('employees')
+          .update({ reporting_lead_id: null, updated_at: nowIso })
+          .in('department', deptsToClearLeads)
+          .eq('role', 'employee');
+      }
+    }
+
+    await exitService
+      .from('department_managers')
+      .update({ manager_id: null, updated_at: nowIso })
+      .eq('manager_id', id);
+
+    await Promise.all([
+      exitService.from('employees').update({ reporting_manager_id: null, updated_at: nowIso }).eq('reporting_manager_id', id),
+      exitService
+        .from('employees')
+        .update({ reporting_lead_id: leadHandoverTarget ?? null, updated_at: nowIso })
+        .eq('reporting_lead_id', id),
+    ]);
+  } else if (resolvedRole === 'manager' && Array.isArray(managed_departments)) {
     const service = createLeaveServiceClient();
     const desired = new Set<string>(managed_departments);
 

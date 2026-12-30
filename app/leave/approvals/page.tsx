@@ -3,7 +3,7 @@ import { Suspense } from 'react';
 import LeaveCorrectionQueue from '@/components/leave/LeaveCorrectionQueue';
 import AdvancePlReviewQueue from '@/components/leave/AdvancePlReviewQueue';
 import { ClipboardCheck, AlertCircle } from 'lucide-react';
-import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
+import { createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getCurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
 import { getManagedEmployeeIds } from '@/lib/leaveSupabase/organization';
 import type { ApprovalRequestSummary } from '@/components/leave/ApprovalsList';
@@ -94,20 +94,17 @@ export default async function LeaveApprovalsHome({ searchParams }: {
     redirect('/leave/me');
   }
 
-  const supabase = await createLeaveClient();
   // Use service role for the actual data queries so RLS never hides a
-  // pending request from HR (even if an RLS policy on leave_requests
-  // doesn't cover all auth.uid() combinations for the HR user's session).
-  // Authorization scoping (which employees a manager/lead/HR can see) is
-  // enforced below in the application layer, not via RLS.
-  const queryClient = isHr ? createLeaveServiceClient() : supabase;
-
+  // pending request from HR, managers, or leads. Authorization scoping
+  // (which employees a manager/lead/HR can see) is enforced below in
+  // the application layer.
+  const queryClient = createLeaveServiceClient();
 
   const search = isHr && typeof params.search === 'string' ? params.search.trim().slice(0, 80) : '';
   const department = isHr && typeof params.department === 'string' ? params.department : '';
   const term = search.replace(/[^\p{L}\p{N} '\-]/gu, '').trim();
   const [managed, departmentRows, bulkAvailable] = await Promise.all([
-    isManager ? getManagedEmployeeIds(supabase, employee.id) : null,
+    isManager ? getManagedEmployeeIds(queryClient, employee.id) : null,
     isHr ? queryClient.from('employees').select('department').eq('is_deleted', false) : null,
     hasBulkRegularisationSchema(queryClient).catch(() => false),
   ]);
