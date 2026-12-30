@@ -885,7 +885,7 @@ export default function LeaveShell({
       {applyWfhOpen && (
         <WfhApplyDrawer onClose={closeApplyWfh} onSuccess={handleApplyWfhSuccess} initialValues={applyWfhPrefill} />
       )}
-      {role === 'employee' && <EmployeeHelpChat />}
+      {(role === 'employee' || role === 'manager' || role === 'lead') && <EmployeeHelpChat role={role} />}
     </div>
   );
 }

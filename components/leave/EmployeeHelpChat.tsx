@@ -25,16 +25,19 @@ type ChatMessage = {
   id: string;
   role: 'assistant' | 'user';
   text: string;
-  kind?: 'rule' | 'personal' | 'fallback';
+  kind?: 'rule' | 'personal' | 'team' | 'fallback';
   period?: string;
+  teamLabel?: string;
   link?: { label: string; href: string };
   suggestions?: string[];
+  teamOptions?: { key: string; label: string }[];
+  pendingTeamQuestion?: string;
   timestamp?: string;
   isError?: boolean;
   retryQuestion?: string;
 };
 
-const STARTERS = [
+const EMPLOYEE_STARTERS = [
   'How are my attendance numbers calculated?',
   'Show my leave balance',
   'Check my submitted requests',
@@ -42,6 +45,15 @@ const STARTERS = [
   'What is the carry-forward / year-end rule?',
   'How do I apply for leave or WFH?',
 ];
+
+const TEAM_STARTERS = [
+  'Who is on leave today?',
+  'Who has the most late arrivals this month?',
+  'Who has shift shortfalls this month?',
+];
+
+type HelpRole = 'employee' | 'manager' | 'lead' | 'hr' | 'hr_super_admin';
+type HelpScope = 'personal' | 'team';
 
 const MAX_QUESTION_LENGTH = 500;
 const NEAR_BOTTOM_THRESHOLD_PX = 100;
@@ -64,12 +76,16 @@ function makeMessageId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export default function EmployeeHelpChat() {
+export default function EmployeeHelpChat({ role }: { role: HelpRole }) {
+  const canAskTeamQuestions = role === 'manager' || role === 'lead';
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [attendanceMonth, setAttendanceMonth] = useState(currentMonthKey());
+  const [scope, setScope] = useState<HelpScope>('personal');
+  const [teamKey, setTeamKey] = useState<string | null>(null);
+  const [teamLabel, setTeamLabel] = useState<string | null>(null);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
   const [showTopics, setShowTopics] = useState(false);
   const [viewportStyle, setViewportStyle] = useState<{ height: number; top: number } | null>(null);
@@ -77,7 +93,9 @@ export default function EmployeeHelpChat() {
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Hi! I can help explain attendance and leave rules, check your own balances and requests, and point you to the right place in the app.',
+      text: canAskTeamQuestions
+        ? 'Hi! I can help with your own leave and attendance, or answer questions about your assigned team.'
+        : 'Hi! I can help explain attendance and leave rules, check your own balances and requests, and point you to the right place in the app.',
       kind: 'rule',
     },
   ]);
@@ -216,7 +234,7 @@ export default function EmployeeHelpChat() {
     if (nearBottom) setHasUnreadBelow(false);
   }
 
-  async function ask(rawQuestion: string) {
+  async function ask(rawQuestion: string, selectedTeamKey?: string, displayText?: string) {
     const question = rawQuestion.trim();
     if (pending) return;
     if (!question) {
@@ -233,21 +251,37 @@ export default function EmployeeHelpChat() {
       {
         id: makeMessageId('user'),
         role: 'user',
-        text: question,
+        text: displayText ?? question,
         timestamp: formatMessageTime(),
       },
     ]);
     setPending(true);
     try {
-      const response = await fetch('/api/leave/me/help', {
+      const normalizedQuestion = question.toLowerCase();
+      const explicitPersonalQuestion = /\bmy (attendance|leave|balance|request|requests|hours|average|late|early|carry forward|encashment|lapse)\b|\bmy own\b/.test(normalizedQuestion);
+      const explicitTeamQuestion = /\b(team|department)\b|\bwho\b.{0,45}\b(leave|late|shift|shortfall)\b|\bmost\b.{0,25}\blate\b/.test(normalizedQuestion);
+      const effectiveScope: HelpScope = canAskTeamQuestions && !explicitPersonalQuestion && (scope === 'team' || explicitTeamQuestion) ? 'team' : 'personal';
+      const teamMode = canAskTeamQuestions && effectiveScope === 'team';
+      if (canAskTeamQuestions && effectiveScope !== scope) {
+        setScope(effectiveScope);
+        setTeamKey(null);
+        setTeamLabel(null);
+      }
+      const response = await fetch(teamMode ? '/api/leave/manager/help' : '/api/leave/me/help', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, month: attendanceMonth }),
+        body: JSON.stringify({
+          question,
+          month: attendanceMonth,
+          ...(teamMode ? { teamKey: selectedTeamKey ?? (scope === 'team' ? teamKey ?? undefined : undefined) } : {}),
+        }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.error || 'I couldn’t get an answer right now. Please try again.');
       }
+      if (typeof data.teamKey === 'string') setTeamKey(data.teamKey);
+      if (typeof data.teamLabel === 'string') setTeamLabel(data.teamLabel);
       setMessages((current) => [
         ...current,
         {
@@ -258,8 +292,11 @@ export default function EmployeeHelpChat() {
             'I couldn’t find an answer for that. Try asking about attendance, leave, or your requests.',
           kind: data.kind,
           period: data.period,
+          teamLabel: data.teamLabel,
           link: data.link,
           suggestions: Array.isArray(data.suggestions) ? data.suggestions : undefined,
+          teamOptions: Array.isArray(data.teamOptions) ? data.teamOptions : undefined,
+          pendingTeamQuestion: typeof data.pendingTeamQuestion === 'string' ? data.pendingTeamQuestion : undefined,
           timestamp: formatMessageTime(),
         },
       ]);
@@ -284,6 +321,26 @@ export default function EmployeeHelpChat() {
     }
   }
 
+  function changeScope(nextScope: HelpScope) {
+    if (scope === nextScope) return;
+    setScope(nextScope);
+    setTeamKey(null);
+    setTeamLabel(null);
+    setShowTopics(false);
+    setMessages((current) => [
+      ...current,
+      {
+        id: makeMessageId('assistant'),
+        role: 'assistant',
+        text: nextScope === 'team' ? 'Team questions selected. Ask about your assigned team.' : 'Personal questions selected. I’ll use your own account data.',
+        kind: 'rule',
+        timestamp: formatMessageTime(),
+      },
+    ]);
+  }
+
+  const activeStarters = canAskTeamQuestions && scope === 'team' ? TEAM_STARTERS : EMPLOYEE_STARTERS;
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void ask(input);
@@ -305,7 +362,7 @@ export default function EmployeeHelpChat() {
           id="employee-help-chat-panel"
           role="dialog"
           aria-modal="false"
-          aria-label="Employee app help chat"
+          aria-label={canAskTeamQuestions ? 'Manager app help chat' : 'Employee app help chat'}
           style={
             viewportStyle
               ? { height: `${viewportStyle.height}px`, top: `${viewportStyle.top}px` }
@@ -329,7 +386,7 @@ export default function EmployeeHelpChat() {
                 </div>
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
-                    Employee help
+                    {canAskTeamQuestions ? 'Manager help' : 'Employee help'}
                   </h2>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                     <span className="inline-flex items-center gap-1.5">
@@ -341,7 +398,7 @@ export default function EmployeeHelpChat() {
                     </span>
                     <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
                       <CalendarDays size={11} aria-hidden="true" />
-                      {monthLabel(attendanceMonth)}
+                      {teamLabel && scope === 'team' ? teamLabel : monthLabel(attendanceMonth)}
                     </span>
                   </p>
                 </div>
@@ -353,11 +410,17 @@ export default function EmployeeHelpChat() {
                     onClick={() => {
                       setShowTopics(false);
                       setValidationError(null);
+                      setTeamKey(null);
+                      setTeamLabel(null);
                       setMessages([
                         {
                           id: 'welcome',
                           role: 'assistant',
-                          text: 'Hi! I can help explain attendance and leave rules, check your own balances and requests, and point you to the right place in the app.',
+                          text: canAskTeamQuestions
+                            ? scope === 'team'
+                              ? 'Hi! Ask about your assigned team, or switch to My data for your own leave and attendance.'
+                              : 'Hi! I can help with your own leave and attendance, or answer questions about your assigned team.'
+                            : 'Hi! I can help explain attendance and leave rules, check your own balances and requests, and point you to the right place in the app.',
                           kind: 'rule',
                           timestamp: formatMessageTime(),
                         },
@@ -381,6 +444,26 @@ export default function EmployeeHelpChat() {
                 </button>
               </div>
             </div>
+            {canAskTeamQuestions && (
+              <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-1" role="group" aria-label="Choose help scope">
+                <button
+                  type="button"
+                  aria-pressed={scope === 'personal'}
+                  onClick={() => changeScope('personal')}
+                  className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-colors ${scope === 'personal' ? 'bg-[var(--accent)] text-white shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                >
+                  My data
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={scope === 'team'}
+                  onClick={() => changeScope('team')}
+                  className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-colors ${scope === 'team' ? 'bg-[var(--accent)] text-white shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                >
+                  My team
+                </button>
+              </div>
+            )}
           </header>
 
           {/* ── Messages Container ──────────────────────────────── */}
@@ -442,6 +525,12 @@ export default function EmployeeHelpChat() {
                             <span>Based on your signed-in account</span>
                           </p>
                         )}
+                        {message.kind === 'team' && message.teamLabel && (
+                          <p className="mt-2 flex items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2 text-[11px] font-medium text-[var(--text-muted)]">
+                            <CheckCircle2 size={12} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                            <span>Based on {message.teamLabel}</span>
+                          </p>
+                        )}
 
                         {(message.link || message.retryQuestion) && (
                           <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2">
@@ -470,9 +559,25 @@ export default function EmployeeHelpChat() {
                         )}
                       </div>
 
+                      {!isUser && !isError && message.teamOptions?.length && (
+                        <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Choose an assigned team">
+                          {message.teamOptions.map((option) => (
+                            <button
+                              key={`${message.id}-${option.key}`}
+                              type="button"
+                              disabled={pending}
+                              onClick={() => void ask(message.pendingTeamQuestion ?? '', option.key, option.label)}
+                              className={`min-h-[40px] rounded-xl border border-[var(--accent)]/30 bg-[var(--bg-card)] px-3 py-2 text-left text-xs font-semibold text-[var(--text-primary)] shadow-[var(--shadow-card)] transition-colors duration-150 hover:border-[var(--accent)]/60 hover:bg-[var(--accent-subtle)] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none ${FOCUS_RING}`}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
                       {!isUser && !isError && (message.suggestions?.length || message.kind === 'fallback') && (
                         <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Suggested follow-up questions">
-                          {(message.suggestions?.length ? message.suggestions : STARTERS).map((prompt) => (
+                          {(message.suggestions?.length ? message.suggestions : activeStarters).map((prompt) => (
                             <button
                               key={`${message.id}-${prompt}`}
                               type="button"
@@ -512,7 +617,7 @@ export default function EmployeeHelpChat() {
                     Try asking
                   </p>
                   <div className="grid grid-cols-1 gap-1.5">
-                    {STARTERS.map((starter) => (
+                    {activeStarters.map((starter) => (
                       <button
                         key={starter}
                         type="button"
@@ -602,7 +707,7 @@ export default function EmployeeHelpChat() {
                     aria-label="Quick questions"
                     className="mt-2 flex flex-wrap gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-2"
                   >
-                    {STARTERS.map((starter) => (
+                    {activeStarters.map((starter) => (
                       <button
                         key={`topic-${starter}`}
                         type="button"
@@ -626,7 +731,7 @@ export default function EmployeeHelpChat() {
               }`}
             >
               <label htmlFor="employee-help-input" className="sr-only">
-                Ask employee help
+                Ask {canAskTeamQuestions ? 'manager' : 'employee'} help
               </label>
               <textarea
                 id="employee-help-input"
@@ -641,7 +746,7 @@ export default function EmployeeHelpChat() {
                 }}
                 onKeyDown={handleKeyDown}
                 maxLength={MAX_QUESTION_LENGTH}
-                placeholder="Ask about your app or data…"
+                placeholder={scope === 'team' ? 'Ask about your assigned team…' : 'Ask about your app or data…'}
                 aria-invalid={validationError ? true : undefined}
                 aria-describedby={validationError ? 'employee-help-error' : 'employee-help-hint'}
                 className="scroll-thin max-h-28 min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-snug text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
@@ -675,7 +780,7 @@ export default function EmployeeHelpChat() {
             <div className="mt-2 flex items-center justify-between gap-2 px-1 text-[10px] text-[var(--text-muted)]">
               <p id="employee-help-hint" className="truncate">
                 <span className="hidden sm:inline">Enter to send · Shift+Enter for new line · </span>
-                <span>Limited to this app &amp; your own data.</span>
+                <span>{scope === 'team' ? 'Limited to this app and your assigned team.' : 'Limited to this app and your own data.'}</span>
               </p>
               {input.length >= 400 && (
                 <span
@@ -701,10 +806,10 @@ export default function EmployeeHelpChat() {
           ref={launcherRef}
           type="button"
           onClick={() => setOpen((value) => !value)}
-          aria-label={open ? 'Close employee help' : 'Open employee help'}
+          aria-label={open ? 'Close help chat' : canAskTeamQuestions ? 'Open manager help' : 'Open employee help'}
           aria-expanded={open}
           aria-controls="employee-help-chat-panel"
-          title={open ? 'Close help chat' : 'Employee help'}
+          title={open ? 'Close help chat' : canAskTeamQuestions ? 'Manager help' : 'Employee help'}
           className={`group flex min-h-[48px] min-w-[48px] items-center gap-2 rounded-full border px-3.5 shadow-[var(--shadow-elevation)] transition-all duration-200 hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:px-4 ${FOCUS_RING} ${
             open
               ? 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--accent)]/50'

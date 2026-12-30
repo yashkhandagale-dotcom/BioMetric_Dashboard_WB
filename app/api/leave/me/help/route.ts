@@ -113,8 +113,8 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Please sign in again to use employee help.' }, { status: 401 });
 
   const { data: employee } = await supabase.from('employees').select('id, role').eq('auth_user_id', user.id).maybeSingle();
-  if (!employee || employee.role !== 'employee') {
-    return NextResponse.json({ error: 'Employee help is available to employee accounts.' }, { status: 403 });
+  if (!employee || !['employee', 'lead', 'manager', 'hr'].includes(employee.role)) {
+    return NextResponse.json({ error: 'Personal help is not available to this account.' }, { status: 403 });
   }
 
   const intent = classify(question);
