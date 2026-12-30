@@ -3,9 +3,9 @@ import { LeaveCardsSkeleton, LeaveTableSkeleton } from '@/components/leave/Leave
 import { redirect } from 'next/navigation';
 import { addMonths } from '@/lib/leavePolicy';
 import { getLeavePolicyConfig } from '@/lib/leaveSupabase/leaveConfig';
-import { Info } from 'lucide-react';
+import { Info, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import { getCurrentEmployee, type CurrentEmployee } from '@/lib/leaveSupabase/getCurrentEmployee';
-import { createLeaveClient } from '@/lib/leaveSupabase/server';
+import { createLeaveClient, createLeaveServiceClient } from '@/lib/leaveSupabase/server';
 import { getEmployeeBalanceBreakdown } from '@/lib/leaveSupabase/getEmployeeBalances';
 import { selectAllRows } from '@/lib/attendanceExceptions';
 import PersonalAttendanceReport from '@/components/leave/PersonalAttendanceReport';
@@ -169,13 +169,70 @@ async function MyLeaveBalances({ supabase, employee }: { supabase: LeaveClient; 
   return <MyLeaveBalanceSection initialData={await loadBalances(supabase, employee)} load={refreshMyLeaveBalances} />;
 }
 
+async function loadAssignedApprovers(employee: CurrentEmployee) {
+  const db = createLeaveServiceClient();
+  const [deptRes, leadRes, directMgrRes] = await Promise.all([
+    employee.department
+      ? db
+          .from('department_managers')
+          .select('manager:employees!department_managers_manager_id_fkey(id, full_name, employee_code, employment_status, is_deleted)')
+          .eq('department', employee.department)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    employee.reporting_lead_id
+      ? db
+          .from('employees')
+          .select('id, full_name, employee_code, employment_status, is_deleted')
+          .eq('id', employee.reporting_lead_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    employee.reporting_manager_id && employee.role !== 'employee'
+      ? db
+          .from('employees')
+          .select('id, full_name, employee_code, employment_status, is_deleted')
+          .eq('id', employee.reporting_manager_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  const rawDeptMgr = deptRes.data
+    ? Array.isArray((deptRes.data as any).manager)
+      ? (deptRes.data as any).manager[0]
+      : (deptRes.data as any).manager
+    : null;
+  const activeDeptMgr =
+    rawDeptMgr && !rawDeptMgr.is_deleted && rawDeptMgr.employment_status !== 'exited' && rawDeptMgr.id !== employee.id
+      ? { full_name: rawDeptMgr.full_name as string, employee_code: rawDeptMgr.employee_code as string }
+      : null;
+
+  const rawDirectMgr = directMgrRes.data;
+  const activeDirectMgr =
+    rawDirectMgr && !rawDirectMgr.is_deleted && rawDirectMgr.employment_status !== 'exited' && rawDirectMgr.id !== employee.id
+      ? { full_name: rawDirectMgr.full_name, employee_code: rawDirectMgr.employee_code }
+      : null;
+
+  const rawLead = leadRes.data;
+  const activeLead =
+    rawLead && !rawLead.is_deleted && rawLead.employment_status !== 'exited' && rawLead.id !== employee.id
+      ? { full_name: rawLead.full_name, employee_code: rawLead.employee_code }
+      : null;
+
+  const manager = activeDeptMgr ?? activeDirectMgr;
+  const approverSource: 'manager' | 'lead' | 'hr' = manager ? 'manager' : activeLead ? 'lead' : 'hr';
+
+  return { manager, lead: activeLead, approverSource };
+}
+
 export default async function LeaveMeHome() {
   const employee = await getCurrentEmployee();
   if (!employee) {
     redirect('/leave/login');
   }
 
-  const supabase = await createLeaveClient();
+  const [supabase, approvers] = await Promise.all([
+    createLeaveClient(),
+    loadAssignedApprovers(employee).catch(() => ({ manager: null, lead: null, approverSource: 'hr' as const })),
+  ]);
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -210,6 +267,59 @@ export default async function LeaveMeHome() {
               {employee.role?.replace(/_/g, ' ')}
             </span>
           </div>
+        </div>
+
+        {/* Assigned Manager & Lead strip */}
+        <div className="mt-4 pt-3.5 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]/80 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                <UserCheck size={14} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Reporting Manager</p>
+                <p className="truncate font-semibold text-[var(--text-primary)]">
+                  {approvers.manager ? `${approvers.manager.full_name} (${approvers.manager.employee_code})` : 'Not assigned'}
+                </p>
+              </div>
+            </div>
+            {approvers.approverSource === 'manager' && (
+              <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Approver
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]/80 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400">
+                <Users size={14} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">Reporting Lead</p>
+                <p className="truncate font-semibold text-[var(--text-primary)]">
+                  {approvers.lead ? `${approvers.lead.full_name} (${approvers.lead.employee_code})` : 'Not assigned'}
+                </p>
+              </div>
+            </div>
+            {approvers.approverSource === 'lead' && (
+              <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Approver
+              </span>
+            )}
+          </div>
+
+          {approvers.approverSource === 'hr' && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 sm:col-span-2 lg:col-span-1">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                <ShieldCheck size={14} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">Leave Approvals</p>
+                <p className="truncate font-semibold text-[var(--text-primary)]">Handled by HR Super Admin</p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
